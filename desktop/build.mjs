@@ -30,10 +30,10 @@ writeFileSync(buildInfoPath, `${JSON.stringify({
   packagedAt: new Date().toISOString(),
 }, null, 2)}\n`, { mode: 0o600 });
 
-const result = spawnSync('electron-forge', ['make', '--platform', 'win32', '--arch', 'x64'], {
+const forgeCli = resolve(desktopDirectory, 'node_modules/@electron-forge/cli/dist/electron-forge.js');
+const result = spawnSync(process.execPath, [forgeCli, 'make', '--platform', 'win32', '--arch', 'x64'], {
   cwd: desktopDirectory,
   env: process.env,
-  shell: process.platform === 'win32',
   stdio: 'inherit',
 });
 
