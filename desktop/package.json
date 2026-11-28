@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test ledger.test.mjs",
-    "make": "electron-forge make --platform win32 --arch x64"
+    "make": "node build.mjs"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",

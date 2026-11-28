@@ -1,16 +1,29 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DesktopLedger, generateTerminalKey } from './ledger.mjs';
 
-const oneInstance = app.requestSingleInstanceLock();
-if (!oneInstance) app.quit();
+const pilotMode = process.env.PASALHO_DESKTOP_PILOT === '1';
+const pilotBackendUrl = 'https://localhost:3000';
+if (pilotMode) {
+  const expectedUserData = resolve(app.getPath('appData'), 'PASALHO Lite Pilot');
+  if (!process.env.PASALHO_PILOT_USER_DATA || resolve(process.env.PASALHO_PILOT_USER_DATA) !== expectedUserData) {
+    throw new Error('Pilot mode requires the dedicated PASALHO Lite Pilot user-data directory.');
+  }
+  app.setPath('userData', expectedUserData);
+  if (process.env.PASALHO_PILOT_BACKEND !== pilotBackendUrl) {
+    throw new Error('Pilot mode is pinned to the local HTTPS pilot endpoint.');
+  }
+}
 if (process.env.NODE_ENV === 'test' && process.env.PASALHO_DESKTOP_TEST_DIR) {
   mkdirSync(process.env.PASALHO_DESKTOP_TEST_DIR, { recursive: true });
   app.setPath('userData', process.env.PASALHO_DESKTOP_TEST_DIR);
 }
+const oneInstance = app.requestSingleInstanceLock();
+if (!oneInstance) app.quit();
 let window, ledger, ledgerError, backendUrl;
+let buildCommit = 'unknown';
 const authSession = () => session.fromPartition('persist:pasalho-auth');
 const ledgerPath = () => join(app.getPath('userData'), 'cash-ledger.sqlite');
 const settingsPath = () => join(app.getPath('userData'), 'settings.json');
@@ -80,10 +93,11 @@ async function syncSales(includeReview = false) {
 }
 
 function setupIpc() {
-  ipcMain.handle('pos:status', safe(() => ({ ...(ledger ? ledger.status() : { provisioned: false, unlocked: false, snapshot: null, counts: [], sales: [] }), backendUrl, ledgerError: ledgerError || null })));
+  ipcMain.handle('pos:status', safe(() => ({ ...(ledger ? ledger.status() : { provisioned: false, unlocked: false, snapshot: null, counts: [], sales: [] }), backendUrl, buildCommit, ledgerError: ledgerError || null })));
   ipcMain.handle('pos:configure', safe((value) => {
     if (requireLedger().snapshot() && backendUrl) throw new Error('Backend cannot change after terminal provisioning.');
     const origin = normalizedBackend(value);
+    if (pilotMode && origin !== pilotBackendUrl) throw new Error('Pilot mode is pinned to https://localhost:3000.');
     const db = requireLedger();
     if (db.snapshot() && db.backendOrigin() !== origin) throw new Error('Restored backend identity mismatch or missing legacy binding.');
     db.bindBackend(origin);
@@ -154,9 +168,23 @@ function setupIpc() {
 
 app.on('second-instance', () => window?.focus());
 app.whenReady().then(() => {
-  try { backendUrl = normalizedBackend(JSON.parse(readFileSync(settingsPath(), 'utf8')).backendUrl); } catch { backendUrl = null; }
+  try { buildCommit = JSON.parse(readFileSync(join(process.resourcesPath, 'build-info.json'), 'utf8')).sourceCommit || 'unknown'; } catch { buildCommit = 'unknown'; }
   try { ledger = new DesktopLedger(ledgerPath()); } catch (error) { ledgerError = error.message; }
-  if (ledger?.snapshot()) backendUrl = ledger.backendOrigin();
+  if (pilotMode) {
+    try {
+      const stored = existsSync(settingsPath()) ? normalizedBackend(JSON.parse(readFileSync(settingsPath(), 'utf8')).backendUrl) : null;
+      const bound = ledger?.backendOrigin() ?? null;
+      if ((stored && stored !== pilotBackendUrl) || (bound && bound !== pilotBackendUrl)) throw new Error('Existing pilot profile is bound to another backend; preserving it and refusing to continue.');
+      backendUrl = pilotBackendUrl;
+    } catch (error) {
+      dialog.showErrorBox('PASALHO pilot profile blocked', error.message || String(error));
+      app.quit();
+      return;
+    }
+  } else {
+    try { backendUrl = normalizedBackend(JSON.parse(readFileSync(settingsPath(), 'utf8')).backendUrl); } catch { backendUrl = null; }
+    if (ledger?.snapshot()) backendUrl = ledger.backendOrigin();
+  }
   setupIpc();
   window = new BrowserWindow({ width: 1200, height: 860, minWidth: 900, minHeight: 650, title: 'PASALHO POS', webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -297,3 +297,26 @@ the complete traced regression suite without the warning.
 
 Status: APPROVED for the isolated development branch; Preview dependency must
 be reviewed before production release
+
+## D-026 Isolated HTTPS Windows desktop pilot
+
+The Windows desktop pilot connects only to `https://localhost:3000`. The local
+Next.js pilot server continues to use the isolated `pasalho_pilot_acceptance`
+database on loopback port 55432 with `APP_ENV=test`. A current-user local CA
+signs the localhost HTTPS certificate; its private key remains in LocalAppData
+and must not enter version control. Windows trust must be installed for the
+current user and verified normally. Never bypass certificate validation.
+
+The desktop pilot uses a dedicated `%APPDATA%/PASALHO Lite Pilot` profile and
+must not modify or reuse an existing Electron profile bound to another
+backend. Pilot mode is pinned to the localhost HTTPS origin. The portable
+artifact records the exact Git commit, branch, and source tree. Offline
+transaction tests and synchronization run against a disposable isolated
+database, preserving the acceptance database sales and closed day.
+
+Offline snapshots use approved regular selling prices from Lite's own active
+catalog. Owner approval and cashier assignment are required before terminal
+provisioning. Missing or invalid prices remain unavailable; no fallback price
+is permitted.
+
+Status: APPROVED for isolated Windows pilot certification on 2026-11-28

@@ -15,6 +15,7 @@
   }
   function render() {
     $('backend').value = state.backendUrl || '';
+    $('build').textContent = `build ${(state.buildCommit || 'unknown').slice(0, 12)}`;
     const ready = state.provisioned && state.unlocked;
     show('setup', (!state.provisioned || !state.backendUrl) && !state.ledgerError);
     show('unlock', state.provisioned && !state.unlocked);
@@ -71,7 +72,7 @@
     $('candidates').replaceChildren(...candidates.products.map((p) => { const label = node('label'); const check = node('input'); check.type = 'checkbox'; check.value = p.productId; check.checked = p.availableUnits > 0; label.append(check, node('span', ` ${p.name} · ${p.sku} · ${money(p.priceCents)} · ${p.availableUnits} available`)); return label; }));
   });
   $('provision').onclick = () => run(async () => {
-    if (!candidates || !confirm('Approve the selected Modern Trade regular prices for this terminal for eight hours?')) return;
+    if (!candidates || !confirm('Approve the selected PASALHO Lite regular prices for this terminal for eight hours?')) return;
     const selected = new Set([...$('candidates').querySelectorAll('input:checked')].map((i) => i.value));
     const approvedPrices = candidates.products.filter((p) => selected.has(p.productId)).map((p) => ({ productId: p.productId, priceCents: p.priceCents }));
     state = await window.pasalho.provision({ cashierEmail: $('cashier').value, approvedPrices, passphrase: $('new-passphrase').value });

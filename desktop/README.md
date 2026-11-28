@@ -30,8 +30,8 @@ are not enabled.
 1. Enter the trusted PASALHO Lite HTTPS base URL. Open the isolated sign-in
    window and sign in as Owner/Admin. The local POS window does not receive
    the website session cookie or unrestricted network access.
-2. Load the Modern Trade regular-price catalog through the existing Lite
-   provisioning endpoint. Review the selected SKU prices, choose a cashier,
+2. Load PASALHO Lite's active product and selling-price catalog through the
+   Lite provisioning endpoint. Review the selected SKU prices, choose a cashier,
    and enter a terminal passphrase of at least 12 characters.
 3. The main process generates a P-256 signing key, registers its public key
    with Lite, and stores the private key encrypted in SQLite. If online
@@ -54,7 +54,32 @@ are not enabled.
    in the owner review page. Sync retries keep the original transaction UUID,
    payload, and signature. Resolve cash and stock before daily close.
 8. Renew only after all local receipts are confirmed or refunded. Review the
-   fresh Modern Trade prices online before accepting a new snapshot.
+   current PASALHO Lite regular prices online before accepting a new snapshot.
+
+## Isolated local Windows pilot
+
+The pilot build records its source commit, branch, and Git tree in
+`resources/build-info.json`. Packaging refuses a different branch or dirty
+desktop source. The portable pilot must be launched through
+`scripts/start-pasalho-desktop-pilot.ps1`; it pins its backend to
+`https://localhost:3000` and uses the separate `%APPDATA%/PASALHO Lite Pilot`
+profile. This keeps the previous Electron profile and its backend binding
+unchanged. The backend itself starts through `scripts/start-pasalho-pilot.ps1`
+and is pinned to `pasalho_pilot_acceptance` on local PostgreSQL port 55432.
+
+Before starting the backend for the first time, run
+`scripts/setup-pilot-https.ps1`. It creates a current-user-only local CA and a
+localhost server certificate and writes the private key outside the
+repository. Import the generated public `pilot-root.cer` into **Certificates
+- Current User → Trusted Root Certification Authorities → Certificates** and
+verify its subject is `PASALHO Lite Local Pilot Root CA`. The app checks the
+certificate normally; no TLS bypass is supported. Remove only these
+certificates with `scripts/setup-pilot-https.ps1 -Remove` after the pilot.
+
+The local app contains the existing synthetic `PILOT-DEMO-*` products and
+their Lite selling prices. An authorized Owner/Admin must sign in, review the
+displayed prices, select the active cashier and explicitly approve the
+snapshot. Never substitute a price when a product or price is unavailable.
 
 ## Backup, restore, and failed updates
 

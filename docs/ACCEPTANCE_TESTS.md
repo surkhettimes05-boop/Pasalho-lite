@@ -583,3 +583,30 @@ The development Prisma client currently enables the Preview
 `relationJoins` feature. Record its version and assess the stable replacement
 described in D-025 before production release. A successful local pilot test is
 not approval to merge or deploy.
+
+## 17. Windows desktop pilot certification
+
+- Generate the localhost certificate with `scripts/setup-pilot-https.ps1`.
+  Import only its recorded public root certificate into the current Windows
+  user's Trusted Root Certification Authorities. Never bypass a TLS error.
+- Start the backend with `scripts/start-pasalho-pilot.ps1`; verify the browser
+  trusts `https://localhost:3000` and `/api/ready` reports database, store,
+  warehouse, and owner readiness. The database target remains the isolated
+  `pasalho_pilot_acceptance` on port 55432 with `APP_ENV=test`.
+- Launch the portable POS with `scripts/start-pasalho-desktop-pilot.ps1`.
+  Verify its displayed build SHA matches `resources/build-info.json` and its
+  backend is pinned to `https://localhost:3000`. Its pilot profile must be
+  separate from the general Electron profile.
+- Sign in as the authorized Owner/Admin. Load the Lite-owned catalogue, verify
+  the exact displayed product prices, assign the approved cashier, and
+  explicitly approve the snapshot. Do not invent or substitute prices.
+- For transaction regression, use a disposable isolated database. Disconnect
+  the backend, commit a cash sale to the local SQLite ledger, restart the app,
+  verify the same receipt and transaction UUID, reconnect, sync twice, and
+  verify one server sale, one cash payment, one stock movement, no duplicate,
+  and correct cash totals.
+- Recheck the preserved acceptance database's baseline sales, refunds, and
+  CLOSED daily close after testing. No test transaction may be synchronized
+  into that database.
+- Preserve installer and portable build artifacts and verify their embedded
+  source commit before manual store testing.
