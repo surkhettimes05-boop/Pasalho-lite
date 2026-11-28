@@ -8,7 +8,7 @@
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test ledger.test.mjs",
+    "test": "node --test ledger.test.mjs api-response.test.mjs",
     "make": "node build.mjs"
   },
   "devDependencies": {

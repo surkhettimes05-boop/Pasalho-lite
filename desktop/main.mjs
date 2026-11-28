@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DesktopLedger, generateTerminalKey } from './ledger.mjs';
+import { hasPasalhoSessionCookie, parseApiResponse } from './api-response.mjs';
 
 const pilotMode = process.env.PASALHO_DESKTOP_PILOT === '1';
 const pilotBackendUrl = 'https://localhost:3000';
@@ -20,11 +21,14 @@ if (process.env.NODE_ENV === 'test' && process.env.PASALHO_DESKTOP_TEST_DIR) {
   mkdirSync(process.env.PASALHO_DESKTOP_TEST_DIR, { recursive: true });
   app.setPath('userData', process.env.PASALHO_DESKTOP_TEST_DIR);
 }
-const oneInstance = app.requestSingleInstanceLock();
+// Desktop integration tests use their own user-data directory and may run while
+// the pilot app is open. Keep the single-instance guard in packaged builds only.
+const oneInstance = process.env.NODE_ENV === 'test' ? true : app.requestSingleInstanceLock();
 if (!oneInstance) app.quit();
 let window, ledger, ledgerError, backendUrl;
 let buildCommit = 'unknown';
-const authSession = () => session.fromPartition('persist:pasalho-auth');
+const authPartition = 'persist:pasalho-auth';
+const authSession = () => session.fromPartition(authPartition);
 const ledgerPath = () => join(app.getPath('userData'), 'cash-ledger.sqlite');
 const settingsPath = () => join(app.getPath('userData'), 'settings.json');
 
@@ -42,15 +46,25 @@ function normalizedBackend(value) {
 async function api(path, method = 'GET', body) {
   if (!backendUrl || !['/api/offline/provision', '/api/offline/sync', '/api/ready'].includes(path)) throw new Error('Backend is not configured.');
   if (ledger?.snapshot() && ledger.backendOrigin() !== backendUrl) throw new Error('Backend identity mismatch; synchronization blocked.');
-  const response = await authSession().fetch(`${backendUrl}${path}`, {
-    method, credentials: 'include', redirect: 'error', signal: AbortSignal.timeout(12_000),
-    headers: { origin: backendUrl, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  if (path === '/api/ready') return { ok: response.ok };
-  const result = await response.json();
-  if (!response.ok || !result.ok) throw new Error(result.code || `HTTP ${response.status}`);
-  return result;
+  const isReadinessCheck = path === '/api/ready';
+  if (!isReadinessCheck && !hasPasalhoSessionCookie(await authSession().cookies.get({ url: backendUrl }))) {
+    throw new Error('You are not signed in to this PASALHO Lite server. Open secure sign in, complete Owner/Admin sign-in, then retry.');
+  }
+  let response;
+  try {
+    response = await authSession().fetch(`${backendUrl}${path}`, {
+      method, credentials: 'include', redirect: 'manual', signal: AbortSignal.timeout(12_000),
+      headers: { origin: backendUrl, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch (error) {
+    const reason = error instanceof Error && /certificate|cert|tls/i.test(error.message)
+      ? 'TLS verification failed. Check the trusted local pilot certificate.'
+      : 'The request could not reach the configured endpoint. Check the backend URL and connection.';
+    throw new Error(`PASALHO Lite ${path}: ${reason}`);
+  }
+  if (isReadinessCheck) return { ok: response.ok };
+  return parseApiResponse(response, path, backendUrl);
 }
 
 function safe(handler) {
@@ -107,7 +121,7 @@ function setupIpc() {
   }));
   ipcMain.handle('pos:login', safe(() => {
     if (!backendUrl) throw new Error('Configure the PASALHO Lite URL first.');
-    const login = new BrowserWindow({ parent: window, width: 850, height: 700, title: 'PASALHO sign in', webPreferences: { partition: 'persist:pasalho-auth', sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const login = new BrowserWindow({ parent: window, width: 850, height: 700, title: 'PASALHO sign in', webPreferences: { partition: authPartition, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     login.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     login.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== backendUrl) event.preventDefault(); });
     login.webContents.on('will-redirect', (event, url) => { if (new URL(url).origin !== backendUrl) event.preventDefault(); });

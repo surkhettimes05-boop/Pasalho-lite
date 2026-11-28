@@ -9,6 +9,84 @@ import { createRequire } from 'node:module';
 import { _electron as electron } from '@playwright/test';
 import { DesktopLedger, generateTerminalKey } from './ledger.mjs';
 
+test('secure login session is shared with authenticated catalogue and cashier loading', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-electron-auth-'));
+  const productId = randomUUID();
+  const cashierEmail = 'pilot-cashier@pasalho.local';
+  let candidateRequests = 0;
+  const server = createServer((request, response) => {
+    if (request.url === '/login') {
+      response.writeHead(200, {
+        'content-type': 'text/html',
+        'set-cookie': 'pasalho_session=fixture-session; HttpOnly; SameSite=Lax; Path=/',
+      });
+      response.end('<!doctype html><title>Signed in</title><p>Owner session fixture</p>');
+      return;
+    }
+    if (request.url === '/api/offline/provision' && request.method === 'GET') {
+      assert.equal(request.headers.origin, `http://127.0.0.1:${server.address().port}`);
+      assert.match(request.headers.cookie || '', /pasalho_session=fixture-session/);
+      candidateRequests++;
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({
+        ok: true,
+        cashiers: [{ name: 'Pilot Cashier', email: cashierEmail }],
+        products: [{
+          productId,
+          sku: 'PILOT-DEMO-001',
+          name: 'PILOT TEST Rice 1 kg',
+          barcode: 'PILOT-001',
+          priceCents: 3500,
+          availableUnits: 5,
+        }],
+      }));
+      return;
+    }
+    response.writeHead(404, { 'content-type': 'text/html' });
+    response.end('<!doctype html><title>Not found</title>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const ledger = new DesktopLedger(join(dir, 'cash-ledger.sqlite'));
+  const oldEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'test';
+    ledger.bindBackend(origin);
+  } finally {
+    if (oldEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = oldEnv;
+    ledger.close();
+  }
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ backendUrl: origin }));
+
+  const executablePath = createRequire(import.meta.url)('electron');
+  let app;
+  try {
+    app = await electron.launch({
+      executablePath,
+      cwd: import.meta.dirname,
+      args: [import.meta.dirname],
+      env: { ...process.env, NODE_ENV: 'test', PASALHO_DESKTOP_TEST_DIR: dir },
+    });
+    const page = await app.firstWindow();
+    const loginWindowPromise = app.waitForEvent('window');
+    await page.locator('#login').click();
+    const login = await loginWindowPromise;
+    await login.waitForLoadState();
+
+    await page.locator('#load-candidates').click();
+    await page.locator('#candidates label').filter({ hasText: 'PILOT-DEMO-001' }).waitFor();
+    assert.match(await page.locator('#candidates').innerText(), /Rs 35\.00/);
+    await page.locator('#cashier').selectOption(cashierEmail);
+    assert.equal(await page.locator('#cashier').inputValue(), cashierEmail);
+    assert.equal(candidateRequests, 1);
+  } finally {
+    if (app) await app.close();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installed shell finalizes keyboard-wedge cash sale and recovers it after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pasalho-electron-'));
   const productId = randomUUID();
