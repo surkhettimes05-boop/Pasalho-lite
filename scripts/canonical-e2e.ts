@@ -4,6 +4,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import {
   PaymentMethod,
   PrismaClient,
+  ReturnSourceType,
   Role,
 } from "../src/generated/prisma/client";
 import { prisma } from "../src/lib/db";
@@ -12,6 +13,7 @@ import { recordCashMovement } from "../src/modules/cash/cash.service";
 import { createCustomer } from "../src/modules/customers/customer.service";
 import {
   closeOperatingDay,
+  getDailyClosePreview,
 } from "../src/modules/daily-close/daily-close.service";
 import {
   reconcileInventoryBalance,
@@ -28,6 +30,7 @@ import { finalizeSale } from "../src/modules/pos/pos.service";
 import { createProduct } from "../src/modules/products/product.service";
 import { postPurchaseReceipt } from "../src/modules/receiving/receipt.service";
 import { createSupplier } from "../src/modules/receiving/supplier.service";
+import { processReturn } from "../src/modules/returns/return.service";
 import {
   createTransfer,
   dispatchTransfer,
@@ -46,6 +49,15 @@ function eq(actual: string | number, expected: string | number, label: string) {
     String(actual) === String(expected),
     `${label}: expected ${expected}, got ${actual}`,
   );
+}
+
+const rehearsalDatabase = new URL(process.env.DATABASE_URL || "");
+if (
+  process.env.APP_ENV !== "test" ||
+  !["localhost", "127.0.0.1"].includes(rehearsalDatabase.hostname) ||
+  !/^\/pasalho_isolated_[0-9a-f]{10}$/.test(rehearsalDatabase.pathname)
+) {
+  throw new Error("The operating-day rehearsal requires a generated local isolated database.");
 }
 
 const restorePricingMock = installModernPricingMock();
@@ -208,6 +220,57 @@ storeBalance = await prisma.stockBalance.findUniqueOrThrow({
 });
 eq(storeBalance.onHand.toString(), "17", "store after POS sale");
 
+const qrSale = await finalizeSale(cashier, {
+  idempotencyKey: `e2e-pos-qr-${suffix}`,
+  paymentMethod: PaymentMethod.QR_NON_CASH,
+  customerId: null,
+  items: [{ productId: product.id, quantity: "1" }],
+});
+const qrPayment = await prisma.payment.findFirstOrThrow({
+  where: { sourceId: qrSale.sale.id },
+});
+eq(qrPayment.method, PaymentMethod.QR_NON_CASH, "QR payment method");
+eq(qrPayment.amount.toFixed(2), "250.00", "QR payment amount");
+
+const returned = await processReturn(cashier, {
+  sourceType: ReturnSourceType.SALE,
+  sourceId: posSale.sale.id,
+  reason: "Canonical operating-day cash return",
+  idempotencyKey: `e2e-pos-return-${suffix}`,
+  items: [{
+    originalLineId: posSale.sale.items[0].id,
+    quantity: "1",
+    physicallyReturned: true,
+    restockQuantity: "1",
+  }],
+});
+eq(returned.refundAmount.toFixed(2), "250.00", "cash return refund");
+const replayedReturn = await processReturn(cashier, {
+  sourceType: ReturnSourceType.SALE,
+  sourceId: posSale.sale.id,
+  reason: "Canonical operating-day cash return",
+  idempotencyKey: `e2e-pos-return-${suffix}`,
+  items: [{
+    originalLineId: posSale.sale.items[0].id,
+    quantity: "1",
+    physicallyReturned: true,
+    restockQuantity: "1",
+  }],
+});
+eq(replayedReturn.id, returned.id, "cash return replay");
+eq(await prisma.cashMovement.count({
+  where: { referenceType: "RETURN", referenceId: returned.id },
+}), 1, "cash refund movement count");
+storeBalance = await prisma.stockBalance.findUniqueOrThrow({
+  where: {
+    productId_locationId: {
+      productId: product.id,
+      locationId: storeLocation.id,
+    },
+  },
+});
+eq(storeBalance.onHand.toString(), "17", "store after QR sale and cash return");
+
 const digits = suffix.replace(/\D/g, "").padEnd(7, "6").slice(0, 7);
 const customer = await createCustomer(cashier, {
   phone: `981${digits}`,
@@ -330,14 +393,17 @@ await recordCashMovement(cashier, {
 
 const close = await closeOperatingDay(cashier, {
   operatingDate: dateKey,
-  actualCash: "2100.00",
-  notes: "Canonical release test variance",
+  actualCash: "1900.00",
+  notes: "Canonical operating-day exact drawer count",
   idempotencyKey: `e2e-close-${suffix}`,
 });
 
-eq(close.expectedCash.toFixed(2), "2150.00", "expected cash");
-eq(close.actualCash.toFixed(2), "2100.00", "actual cash");
-eq(close.variance.toFixed(2), "-50.00", "cash variance");
+eq(close.expectedCash.toFixed(2), "1900.00", "expected cash");
+eq(close.actualCash.toFixed(2), "1900.00", "actual cash");
+eq(close.variance.toFixed(2), "0.00", "cash variance");
+const preview = await getDailyClosePreview(dateKey);
+eq(preview.snapshot.cashRefunds.toFixed(2), "250.00", "cash refunds in close");
+eq(preview.snapshot.qrNonCashSales.toFixed(2), "250.00", "QR sales in close");
 
 const inventoryReconciliation = await reconcileInventoryBalance(
   product.id,
@@ -370,8 +436,8 @@ try {
   ]);
 
   eq(persistedStore.onHand.toString(), "15", "persisted store stock");
-  eq(persistedClose.expectedCash.toFixed(2), "2150.00", "persisted expected cash");
-  eq(persistedClose.variance.toFixed(2), "-50.00", "persisted variance");
+  eq(persistedClose.expectedCash.toFixed(2), "1900.00", "persisted expected cash");
+  eq(persistedClose.variance.toFixed(2), "0.00", "persisted variance");
   eq(persistedLoyalty.pointBalance, 1, "persisted loyalty");
 } finally {
   await reloaded.$disconnect();
@@ -381,10 +447,14 @@ restorePricingMock();
 
 console.log(JSON.stringify({
   status: "ok",
+  environment: "disposable local PostgreSQL",
+  pricingSource: "Modern Trade test double",
   warehouseOnHand: "80",
   storeOnHand: "15",
   loyaltyPoints: 1,
-  expectedCash: "2150.00",
-  actualCash: "2100.00",
-  variance: "-50.00",
+  qrSale: "250.00",
+  cashRefund: "250.00",
+  expectedCash: "1900.00",
+  actualCash: "1900.00",
+  variance: "0.00",
 }));
