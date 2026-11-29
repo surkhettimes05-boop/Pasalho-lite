@@ -30,8 +30,9 @@ are not enabled.
 1. Enter the trusted PASALHO Lite HTTPS base URL. Open the isolated sign-in
    window and sign in as Owner/Admin. The local POS window does not receive
    the website session cookie or unrestricted network access.
-2. Load PASALHO Lite's active product and selling-price catalog through the
-   Lite provisioning endpoint. Review the selected SKU prices, choose a cashier,
+2. Load the active catalog through the Lite provisioning endpoint. In
+   production, its regular prices come from Modern Trade; the isolated local
+   test pilot uses Lite prices. Review the selected SKU prices, choose a cashier,
    and enter a terminal passphrase of at least 12 characters.
 3. The main process generates a P-256 signing key, registers its public key
    with Lite, and stores the private key encrypted in SQLite. If online

@@ -11,19 +11,17 @@ const base: NodeJS.ProcessEnv = {
 };
 
 describe("production environment validation", () => {
-  it("accepts hardened standalone production config with Modern Trade unavailable", () => {
+  it("rejects production config without authoritative pricing", () => {
     const standalone = { ...base };
     delete standalone.MODERN_PRICING_API_URL;
     delete standalone.MODERN_PRICING_SERVICE_TOKEN;
     delete standalone.MODERN_PRICING_STORE_REFERENCE;
-    const parsed = parseEnv({
+    expect(() => parseEnv({
       ...standalone,
       APP_ENV: "production",
       APP_URL: "https://pasalho.example.com",
       AUTH_SECRET: "9Qf7kL2mN8rT4vX6zA1cD3eG5hJ7pS9uW2yB4nM6qR8tV1xZ",
-    });
-    expect(parsed.APP_ENV).toBe("production");
-    expect(parsed.MODERN_PRICING_API_URL).toBeUndefined();
+    })).toThrow(/pricing service configuration/);
   });
 
   it("rejects non-HTTPS production APP_URL", () => {
@@ -35,6 +33,18 @@ describe("production environment validation", () => {
         AUTH_SECRET: "x".repeat(64),
       }),
     ).toThrow(/HTTPS/);
+  });
+
+  it("rejects non-HTTPS production pricing service", () => {
+    expect(() =>
+      parseEnv({
+        ...base,
+        APP_ENV: "production",
+        APP_URL: "https://pasalho.example.com",
+        AUTH_SECRET: "9Qf7kL2mN8rT4vX6zA1cD3eG5hJ7pS9uW2yB4nM6qR8tV1xZ",
+        MODERN_PRICING_API_URL: "http://pricing.internal",
+      }),
+    ).toThrow(/HTTPS origin/);
   });
 
   it("rejects placeholder/weak production auth secret", () => {

@@ -11,6 +11,7 @@ import { commitBulkProductImport } from "../src/modules/products/bulk-import.ser
 import { createSupplier } from "../src/modules/receiving/supplier.service";
 import { postPurchaseReceipt } from "../src/modules/receiving/receipt.service";
 import { createTransfer, dispatchTransfer, markTransferReady, receiveTransfer } from "../src/modules/transfers/transfer.service";
+import { installModernPricingMock } from "../tests/helpers/modern-pricing-mock";
 
 const prefix = `CAP${Date.now().toString(36).toUpperCase()}`;
 const importedCount = 3_000;
@@ -23,7 +24,7 @@ const actorRecord = await prisma.user.findUniqueOrThrow({
 const owner: SessionUser = { ...actorRecord, role: Role.OWNER_ADMIN };
 const cashier: SessionUser = { ...owner, role: Role.CASHIER_STORE };
 const warehouse: SessionUser = { ...owner, role: Role.WAREHOUSE_STAFF };
-const originalFetch = globalThis.fetch;
+const restorePricingMock = installModernPricingMock();
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -113,7 +114,6 @@ try {
     items: [{ transferItemId: dispatched.items[0].id, receivedQuantity: "3", discrepancyReason: "" }],
   });
 
-  globalThis.fetch = async () => { throw new Error("Modern Trade intentionally unavailable during capacity checkout."); };
   const quote = await quotePosPricing(cashier, { customerId: null, items: [{ productId: checkoutProduct.id, quantity: "1" }] });
   const sale = await finalizeSale(cashier, {
     idempotencyKey: `${prefix}-CASH-SALE`,
@@ -136,6 +136,6 @@ try {
     checkout: { saleId: sale.sale.id, receiptNumber: sale.sale.receiptNumber, payment: sale.payment.status },
   }));
 } finally {
-  globalThis.fetch = originalFetch;
+  restorePricingMock();
   await prisma.$disconnect();
 }

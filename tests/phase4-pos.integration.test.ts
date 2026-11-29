@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   InventoryMovementType,
   PaymentMethod,
@@ -28,6 +28,7 @@ import {
   markTransferReady,
   receiveTransfer,
 } from "@/modules/transfers/transfer.service";
+import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 const suffix = randomUUID().slice(0, 8);
 const primarySaleKey = `phase4-sale-${suffix}`;
@@ -38,8 +39,10 @@ let warehouseActor: SessionUser;
 let productId: string;
 let storeId: string;
 let primarySaleId: string;
+let restorePricingMock: ReturnType<typeof installModernPricingMock>;
 
 beforeAll(async () => {
+  restorePricingMock = installModernPricingMock();
   const ownerRecord = await prisma.user.findUniqueOrThrow({
     where: { email: process.env.SEED_OWNER_EMAIL!.toLowerCase() },
   });
@@ -127,6 +130,8 @@ beforeAll(async () => {
     ],
   });
 });
+
+afterAll(() => restorePricingMock?.());
 
 async function storeBalance() {
   return prisma.stockBalance.findUniqueOrThrow({
@@ -280,15 +285,16 @@ describe("Phase 4 POS", () => {
     ).toBe(1);
   });
 
-  it("prices an identified customer from Lite without external membership verification", async () => {
+  it("persists the Modern Trade member quote and payment", async () => {
     const customer = await createCustomer(cashier, {
       phone: `96${suffix.replace(/\D/g, "").padEnd(8, "6").slice(0, 8)}`,
       name: "Pricing Quote Member",
       notes: "",
     });
+    const membershipIdentityId = randomUUID();
     await prisma.customer.update({
       where: { id: customer.id },
-      data: { membershipIdentityId: randomUUID() },
+      data: { membershipIdentityId },
     });
 
     const result = await finalizeSale(cashier, {
@@ -299,26 +305,26 @@ describe("Phase 4 POS", () => {
     });
 
     expect(result.sale.subtotal.toFixed(2)).toBe("100.00");
-    expect(result.sale.discountTotal.toFixed(2)).toBe("0.00");
-    expect(result.sale.total.toFixed(2)).toBe("100.00");
+    expect(result.sale.discountTotal.toFixed(2)).toBe("5.00");
+    expect(result.sale.total.toFixed(2)).toBe("95.00");
     expect(result.sale.pricingQuoteId).toBeTruthy();
     expect(result.sale.pricingRuleVersion).toBe(1);
     expect(result.sale.currency).toBe("NPR");
-    expect(result.sale.membershipTierSnapshot).toBeNull();
-    expect(result.sale.membershipStatusSnapshot).toBe("EXTERNAL_UNVERIFIED");
-    expect(result.sale.membershipNumberSnapshot).toBeNull();
+    expect(result.sale.membershipTierSnapshot).toBe("REGISTERED_MEMBER");
+    expect(result.sale.membershipStatusSnapshot).toBe("ACTIVE");
+    expect(result.sale.membershipNumberSnapshot).toBe(1);
     expect(result.sale.pricingQuoteSnapshot).toMatchObject({
-      customerReference: customer.id,
-      membershipNumber: null,
-      discountTotal: "0.00",
-      finalTotal: "100.00",
+      customerReference: membershipIdentityId,
+      membershipNumber: 1,
+      discountTotal: "5.00",
+      finalTotal: "95.00",
     });
     expect(result.sale.items[0].regularUnitPrice?.toFixed(2)).toBe("100.00");
-    expect(result.sale.items[0].appliedUnitPrice?.toFixed(2)).toBe("100.00");
-    expect(result.sale.items[0].discountAmount.toFixed(2)).toBe("0.00");
+    expect(result.sale.items[0].appliedUnitPrice?.toFixed(2)).toBe("95.00");
+    expect(result.sale.items[0].discountAmount.toFixed(2)).toBe("5.00");
     expect(result.sale.items[0].lineTotal.toFixed(2)).toBe("100.00");
-    expect(result.sale.items[0].promotionSnapshot).toBeNull();
-    expect(result.payment.amount.toFixed(2)).toBe("100.00");
+    expect(result.sale.items[0].promotionSnapshot).not.toBeNull();
+    expect(result.payment.amount.toFixed(2)).toBe("95.00");
     expect((await storeBalance()).onHand.toString()).toBe("16");
   });
 
@@ -339,7 +345,7 @@ describe("Phase 4 POS", () => {
     await adjustInventory(owner, { productId, locationId: storeId, direction: "IN", quantity: "1", reason: "Restore isolated unverified creator test stock", idempotencyKey: `phase4-unverified-creator-restore-${suffix}` });
   });
 
-  it("applies regular Lite price to external identities without calling Modern Trade", async () => {
+  it("shows verified founding membership and excludes suspended pricing", async () => {
     const founding = await createCustomer(cashier, {
       phone: `91${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
       name: "Founding Pricing Member",
@@ -350,21 +356,26 @@ describe("Phase 4 POS", () => {
       where: { id: founding.id },
       data: { membershipIdentityId: foundingIdentity },
     });
+    restorePricingMock.setMembershipProfile(foundingIdentity, {
+      membershipNumber: 1000,
+      membershipTier: "FOUNDING_1000",
+      membershipStatus: "ACTIVE",
+    });
     expect(await getPosMembershipSnapshot(cashier, founding.id)).toMatchObject({
-      membershipNumber: null,
-      membershipTier: null,
-      membershipStatus: "EXTERNAL_UNVERIFIED",
+      membershipNumber: 1000,
+      membershipTier: "FOUNDING_1000",
+      membershipStatus: "ACTIVE",
     });
 
     const foundingQuote = await quotePosPricing(cashier, {
       customerId: founding.id,
       items: [{ productId, quantity: "1.25" }],
     });
-    expect(foundingQuote.membershipNumber).toBeNull();
-    expect(foundingQuote.membershipTier).toBeNull();
-    expect(foundingQuote.membershipStatus).toBe("EXTERNAL_UNVERIFIED");
-    expect(foundingQuote.items[0].lineDiscount).toBe("0.00");
-    expect(foundingQuote.items[0].lineTotal).toBe("125.00");
+    expect(foundingQuote.membershipNumber).toBe(1000);
+    expect(foundingQuote.membershipTier).toBe("FOUNDING_1000");
+    expect(foundingQuote.membershipStatus).toBe("ACTIVE");
+    expect(foundingQuote.items[0].lineDiscount).toBe("6.25");
+    expect(foundingQuote.items[0].lineTotal).toBe("118.75");
 
     const suspended = await createCustomer(cashier, {
       phone: `92${suffix.replace(/\D/g, "").padEnd(8, "2").slice(0, 8)}`,
@@ -376,11 +387,16 @@ describe("Phase 4 POS", () => {
       where: { id: suspended.id },
       data: { membershipIdentityId: suspendedIdentity },
     });
+    restorePricingMock.setMembershipProfile(suspendedIdentity, {
+      membershipNumber: 1001,
+      membershipTier: "REGISTERED_MEMBER",
+      membershipStatus: "SUSPENDED",
+    });
     const suspendedQuote = await quotePosPricing(cashier, {
       customerId: suspended.id,
       items: [{ productId, quantity: "1" }],
     });
-    expect(suspendedQuote.membershipStatus).toBe("EXTERNAL_UNVERIFIED");
+    expect(suspendedQuote.membershipStatus).toBe("SUSPENDED");
     expect(suspendedQuote.items[0].appliedUnitPrice).toBe("100.00");
     expect(suspendedQuote.discountTotal).toBe("0.00");
   });

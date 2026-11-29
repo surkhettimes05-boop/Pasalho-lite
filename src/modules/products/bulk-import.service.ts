@@ -532,7 +532,10 @@ export async function commitBulkProductImport(
           replayed: false,
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: 30_000,
+      },
     );
   } catch (error) {
     if (

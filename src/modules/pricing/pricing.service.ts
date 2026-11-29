@@ -15,8 +15,6 @@ import type {
 } from "@/modules/pricing/pricing.schemas";
 import {
   getLiteRegularPriceCatalog,
-  quoteLitePosPricing,
-  validateLitePosPricingQuote,
 } from "@/modules/pricing/lite-pricing.service";
 import { z } from "zod";
 
@@ -103,10 +101,19 @@ function storeReference() {
   return reference;
 }
 
-// Offline provisioning uses the Lite product and price records as its source
-// of truth. Snapshot prices are still explicitly reviewed by an owner below.
+// D-026 permits Lite catalog prices only in the isolated test pilot. Live
+// offline snapshots must use the Modern Trade regular price catalog.
 export async function getOfflineRegularPriceCatalog(actor: SessionUser) {
-  return getLiteRegularPriceCatalog(actor);
+  assertRole(actor.role, [Role.OWNER_ADMIN]);
+  if (env.APP_ENV === "test") {
+    return getLiteRegularPriceCatalog(actor);
+  }
+  const reference = storeReference();
+  const catalog = await callPricingService(() => getClient().getCatalog(reference));
+  if (catalog.storeReference !== reference) {
+    throw new BusinessError("PRICING_RESPONSE_MISMATCH", "Catalog store mismatch.");
+  }
+  return catalog;
 }
 
 function modernPhoneReference(phoneNormalized: string) {
@@ -239,7 +246,18 @@ async function callPricingService<T>(operation: () => Promise<T>): Promise<T> {
 export async function quotePosPricing(actor: SessionUser, rawInput: unknown) {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = posPricingInputSchema.parse(rawInput);
-  return quoteLitePosPricing(actor, parsed);
+  const context = await loadPosPricingContext(parsed);
+  const issued = await callPricingService(() =>
+    getClient().createQuote({
+      channel: "POS",
+      storeReference: context.storeReference,
+      customerReference: context.customerReference,
+      customerPhoneReference: context.customerPhoneReference,
+      items: context.items.map(({ sku, quantity }) => ({ sku, quantity })),
+    }),
+  );
+  assertQuoteMatchesCart(issued, context);
+  return issued;
 }
 
 export async function validatePosPricingQuote(
@@ -248,10 +266,20 @@ export async function validatePosPricingQuote(
 ): Promise<PricingQuotePayload> {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = validatePricingInputSchema.parse(rawInput);
-  if (!parsed.signedQuoteToken.startsWith("lite1.")) {
-    throw new BusinessError("QUOTE_INVALID", "POS accepts only signed Lite price quotes.");
-  }
-  return validateLitePosPricingQuote(actor, parsed);
+  const context = await loadPosPricingContext(parsed);
+  const quote = await callPricingService(() =>
+    getClient().validateQuote({
+      channel: "POS",
+      storeReference: context.storeReference,
+      customerReference: context.customerReference,
+      customerPhoneReference: context.customerPhoneReference,
+      items: context.items.map(({ sku, quantity }) => ({ sku, quantity })),
+      saleReference: parsed.idempotencyKey,
+      signedQuoteToken: parsed.signedQuoteToken,
+    }),
+  );
+  assertQuoteMatchesCart(quote, context);
+  return quote;
 }
 
 export async function quoteCustomerOrderPricing(
@@ -298,6 +326,7 @@ export async function getPosMembershipSnapshot(
     where: { id: parsedCustomerId },
     select: {
       id: true,
+      phoneNormalized: true,
       membershipIdentityId: true,
       active: true,
     },
@@ -308,12 +337,31 @@ export async function getPosMembershipSnapshot(
       "Selected customer is unavailable.",
     );
   }
+  if (!customer.membershipIdentityId) {
+    return {
+      membershipNumber: null,
+      membershipTier: null,
+      membershipStatus: "NOT_MEMBER" as const,
+    };
+  }
+
+  const verified = await callPricingService(() =>
+    getClient().verifyCustomer({
+      customerReference: customer.membershipIdentityId!,
+      customerPhoneReference: modernPhoneReference(customer.phoneNormalized),
+      storeReference: storeReference(),
+    }),
+  );
+  if (verified.customerReference !== customer.membershipIdentityId) {
+    throw new BusinessError(
+      "MEMBERSHIP_IDENTITY_MISMATCH",
+      "The pricing service verified a different customer identity.",
+    );
+  }
   return {
-    membershipNumber: null,
-    membershipTier: null,
-    membershipStatus: customer.membershipIdentityId
-      ? "EXTERNAL_UNVERIFIED" as const
-      : "NOT_MEMBER" as const,
+    membershipNumber: verified.membershipNumber,
+    membershipTier: verified.membershipTier,
+    membershipStatus: verified.membershipStatus,
   };
 }
 

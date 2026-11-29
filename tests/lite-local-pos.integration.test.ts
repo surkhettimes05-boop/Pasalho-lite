@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   InventoryMovementType,
   PaymentMethod,
-  PaymentSourceType,
   Role,
 } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
@@ -13,6 +12,7 @@ import { finalizeSale, getPosCatalog } from "@/modules/pos/pos.service";
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
+import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 import {
   createTransfer,
   dispatchTransfer,
@@ -82,8 +82,8 @@ beforeAll(async () => {
 
 afterAll(() => restoreFetch?.());
 
-describe("Lite-owned ordinary POS billing", () => {
-  it("scans a Lite barcode, quotes Lite selling price, and completes cash billing with Modern Trade unavailable", async () => {
+describe("ordinary POS pricing outage", () => {
+  it("blocks sale without any payment or inventory effect when Modern Trade is unavailable", async () => {
     const originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", vi.fn(async () => {
       throw new Error("Modern Trade intentionally unavailable in this test");
@@ -97,71 +97,78 @@ describe("Lite-owned ordinary POS billing", () => {
     const scanned = catalog.find((item) => item.barcode === barcode);
     expect(scanned).toMatchObject({ id: productId, sku: `LITE-P0-${suffix}`, available: "5" });
 
-    const quote = await quotePosPricing(cashier, {
+    await expect(quotePosPricing(cashier, {
       customerId: null,
       items: [{ productId, quantity: "1" }],
-    });
-    expect(quote).toMatchObject({
-      channel: "POS",
-      currency: "NPR",
-      subtotal: "150.00",
-      discountTotal: "0.00",
-      finalTotal: "150.00",
-    });
-    expect(quote.items[0]).toMatchObject({
-      sku: `LITE-P0-${suffix}`,
-      regularUnitPrice: "150.00",
-      appliedUnitPrice: "150.00",
-      lineTotal: "150.00",
-    });
-    expect(quote.signedQuoteToken).toMatch(/^lite1\./);
+    })).rejects.toMatchObject({ code: "PRICING_SERVICE_UNAVAILABLE" });
 
-    const result = await finalizeSale(cashier, {
+    await expect(finalizeSale(cashier, {
       idempotencyKey: saleKey,
       paymentMethod: PaymentMethod.CASH,
       customerId: null,
-      signedQuoteToken: quote.signedQuoteToken,
       items: [{ productId, quantity: "1" }],
-    });
-
-    expect(result.sale.receiptNumber).toMatch(/^POS-/);
-    expect(result.sale.total.toFixed(2)).toBe("150.00");
-    expect(result.sale.items[0].skuSnapshot).toBe(`LITE-P0-${suffix}`);
-    expect(result.payment).toMatchObject({
-      sourceType: PaymentSourceType.SALE,
-      sourceId: result.sale.id,
-      method: PaymentMethod.CASH,
-      status: "PAID",
-    });
-    expect(result.payment.amount.toFixed(2)).toBe("150.00");
+    })).rejects.toMatchObject({ code: "PRICING_SERVICE_UNAVAILABLE" });
 
     const balance = await prisma.stockBalance.findUniqueOrThrow({
       where: { productId_locationId: { productId, locationId: storeId } },
     });
-    expect(balance.onHand.toString()).toBe("4");
+    expect(balance.onHand.toString()).toBe("5");
+    expect(await prisma.sale.count({ where: { idempotencyKey: saleKey } })).toBe(0);
+    expect(await prisma.payment.count({ where: { idempotencyKey: `pos-payment:${saleKey}` } })).toBe(0);
     expect(await prisma.inventoryMovement.count({
       where: {
-        referenceType: "SALE",
-        referenceId: result.sale.id,
         type: InventoryMovementType.POS_SALE,
+        idempotencyKey: { startsWith: `pos-sale:${saleKey}:` },
       },
-    })).toBe(1);
-    expect(await prisma.auditLog.count({
-      where: { entityType: "Sale", entityId: result.sale.id, action: "POS_SALE_FINALIZED" },
-    })).toBe(1);
-    expect(globalThis.fetch).not.toHaveBeenCalled();
+    })).toBe(0);
+    expect(globalThis.fetch).toHaveBeenCalled();
+    restoreFetch?.();
+    restoreFetch = undefined;
+  });
 
-    const replay = await finalizeSale(cashier, {
-      idempotencyKey: saleKey,
-      paymentMethod: PaymentMethod.CASH,
-      customerId: null,
-      signedQuoteToken: quote.signedQuoteToken,
-      items: [{ productId, quantity: "1" }],
-    });
-    expect(replay.sale.id).toBe(result.sale.id);
-    expect(await prisma.payment.count({ where: { sourceType: PaymentSourceType.SALE, sourceId: result.sale.id } })).toBe(1);
-    expect((await prisma.stockBalance.findUniqueOrThrow({
-      where: { productId_locationId: { productId, locationId: storeId } },
-    })).onHand.toString()).toBe("4");
+  it("rejects mismatched, expired and replayed quotes without duplicate effects", async () => {
+    const restorePricingMock = installModernPricingMock();
+    try {
+      const cart = [{ productId, quantity: "1" }];
+      const quote = await quotePosPricing(cashier, { customerId: null, items: cart });
+      await expect(finalizeSale(cashier, {
+        idempotencyKey: `${saleKey}-mismatch`,
+        paymentMethod: PaymentMethod.CASH,
+        signedQuoteToken: quote.signedQuoteToken,
+        items: [{ productId, quantity: "2" }],
+      })).rejects.toMatchObject({ code: "QUOTE_MISMATCH" });
+
+      restorePricingMock.expireQuote(quote.signedQuoteToken);
+      await expect(finalizeSale(cashier, {
+        idempotencyKey: `${saleKey}-expired`,
+        paymentMethod: PaymentMethod.CASH,
+        signedQuoteToken: quote.signedQuoteToken,
+        items: cart,
+      })).rejects.toMatchObject({ code: "QUOTE_EXPIRED" });
+
+      const fresh = await quotePosPricing(cashier, { customerId: null, items: cart });
+      const key = `${saleKey}-accepted`;
+      const command = {
+        idempotencyKey: key,
+        paymentMethod: PaymentMethod.CASH,
+        signedQuoteToken: fresh.signedQuoteToken,
+        items: cart,
+      };
+      const accepted = await finalizeSale(cashier, command);
+      expect(accepted.payment.amount.toFixed(2)).toBe("150.00");
+      expect((await finalizeSale(cashier, command)).sale.id).toBe(accepted.sale.id);
+      await expect(finalizeSale(cashier, {
+        ...command,
+        idempotencyKey: `${saleKey}-replayed-token`,
+      })).rejects.toMatchObject({ code: "QUOTE_REPLAY" });
+      expect(await prisma.sale.count({ where: { idempotencyKey: key } })).toBe(1);
+      expect(await prisma.payment.count({ where: { sourceType: "SALE", sourceId: accepted.sale.id } })).toBe(1);
+      expect(await prisma.inventoryMovement.count({ where: { referenceType: "SALE", referenceId: accepted.sale.id } })).toBe(1);
+      expect((await prisma.stockBalance.findUniqueOrThrow({
+        where: { productId_locationId: { productId, locationId: storeId } },
+      })).onHand.toString()).toBe("4");
+    } finally {
+      restorePricingMock();
+    }
   });
 });

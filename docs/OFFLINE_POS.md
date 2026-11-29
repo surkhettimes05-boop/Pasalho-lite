@@ -1,17 +1,19 @@
-# Offline cash POS — Lite-owned catalog implementation
+# Offline cash POS — approved regular-price snapshots
 
 ## Authorization and pricing
 
 An Owner/Admin signs in online and opens `/offline-pos.html` from the POS page.
-Provisioning reads active products and regular selling prices directly from the
-Lite database. Modern Trade is not called. The owner selects the allowed
+In production and staging, provisioning reads regular prices from the Modern
+Trade catalog and matches them to active Lite SKUs. The isolated `APP_ENV=test`
+pilot in D-026 uses Lite's own catalog only for local acceptance testing.
+The owner selects the allowed
 SKUs, assigns one active cashier, confirms that the regular prices are tax
 inclusive, and sets a terminal passphrase of at least 12 characters. A device
 ECDSA P-256 key is generated in the browser; its private key is nonextractable
 and held in IndexedDB, while its public key, store, assigned cashier, owner,
 and approval audit are stored in PostgreSQL. The server creates an immutable
 eight-hour snapshot of selected SKUs, barcodes, regular prices, local available
-stock, and policy. Lite's selling price is the authoritative regular price.
+stock, and policy. The production regular price comes from Modern Trade.
 The owner-reviewed price list is submitted with the approval; if the catalog
 changes between review and submission, the server rejects it for re-review.
 
@@ -106,7 +108,8 @@ paper-receipt investigation.
 5. Before daily close, confirm there are no pending local receipts. The server
    blocks synchronization into a closed operating day for manual review.
 6. Renew the approved snapshot online as Owner/Admin only after every local
-   sale is `SYNCED`. Renewal fetches current Lite prices and server stock.
+   sale is `SYNCED`. Renewal fetches current Modern Trade regular prices and
+   Lite server stock. The isolated test pilot uses Lite prices.
 7. If a device is stolen, revoke it from the provision endpoint while signed
    in as Owner/Admin. Already printed local receipts must still be collected
    and reviewed. Revocation cannot erase a lost device's local data remotely.
@@ -140,7 +143,7 @@ not declared production ready on automated tests alone.
 
 ## Acceptance evidence still required
 
-The integration suite covers an online Lite-owned approved price snapshot, signed cash
+The integration suite covers an isolated test-pilot approved price snapshot, signed cash
 ingestion, idempotent replay, ledger/payment/loyalty checks, historical price
 preservation, expiry/revocation review, and two-terminal stock conflict. Before
 launch, run store hardware tests and a recovery exercise. The browser suite

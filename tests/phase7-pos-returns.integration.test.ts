@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PaymentMethod,
   PaymentSourceType,
@@ -22,6 +22,7 @@ import { finalizeSale } from "@/modules/pos/pos.service";
 import { createProduct } from "@/modules/products/product.service";
 import { processReturn } from "@/modules/returns/return.service";
 import { updateProduct } from "@/modules/products/product.service";
+import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 const suffix = randomUUID().slice(0, 8);
 const digits = suffix.replace(/\D/g, "").padEnd(8, "7").slice(0, 8);
@@ -34,8 +35,10 @@ let storeId: string;
 let saleId: string;
 let saleLineId: string;
 let firstReturnId: string;
+let restorePricingMock: ReturnType<typeof installModernPricingMock>;
 
 beforeAll(async () => {
+  restorePricingMock = installModernPricingMock();
   const user = await prisma.user.findUniqueOrThrow({
     where: { email: process.env.SEED_OWNER_EMAIL!.toLowerCase() },
   });
@@ -72,6 +75,11 @@ beforeAll(async () => {
   ).id;
   const identityId = randomUUID();
   await prisma.customer.update({ where: { id: customerId }, data: { membershipIdentityId: identityId } });
+  restorePricingMock.setMembershipProfile(identityId, {
+    membershipNumber: 42,
+    membershipTier: "REGISTERED_MEMBER",
+    membershipStatus: "SUSPENDED",
+  });
 
   await adjustInventory(owner, {
     productId,
@@ -92,6 +100,7 @@ beforeAll(async () => {
   saleId = sale.sale.id;
   saleLineId = sale.sale.items[0].id;
 });
+afterAll(() => restorePricingMock?.());
 async function stock() {
   return prisma.stockBalance.findUniqueOrThrow({
     where: {
@@ -364,7 +373,7 @@ describe("Phase 7 POS returns and refunds", () => {
     ).rejects.toThrow();
   });
 
-  it("refunds partial and full linked-customer returns at the original Lite price", async () => {
+  it("refunds partial and full member returns at the original quoted price", async () => {
     const member = await createCustomer(cashier, {
       phone: `97${digits}`,
       name: "Discounted Return Member",
@@ -382,9 +391,9 @@ describe("Phase 7 POS returns and refunds", () => {
       items: [{ productId, quantity: "2" }],
     });
     const line = sale.sale.items[0];
-    expect(line.appliedUnitPrice?.toFixed(2)).toBe("600.00");
-    expect(line.discountAmount.toFixed(2)).toBe("0.00");
-    expect(sale.payment.amount.toFixed(2)).toBe("1200.00");
+    expect(line.appliedUnitPrice?.toFixed(2)).toBe("595.00");
+    expect(line.discountAmount.toFixed(2)).toBe("10.00");
+    expect(sale.payment.amount.toFixed(2)).toBe("1190.00");
 
     const currentProduct = await prisma.product.findUniqueOrThrow({
       where: { id: productId },
@@ -417,7 +426,7 @@ describe("Phase 7 POS returns and refunds", () => {
         },
       ],
     });
-    expect(partial.refundAmount.toFixed(2)).toBe("600.00");
+    expect(partial.refundAmount.toFixed(2)).toBe("595.00");
 
     const finalReturn = await processReturn(cashier, {
       sourceType: ReturnSourceType.SALE,
@@ -433,7 +442,7 @@ describe("Phase 7 POS returns and refunds", () => {
         },
       ],
     });
-    expect(finalReturn.refundAmount.toFixed(2)).toBe("600.00");
+    expect(finalReturn.refundAmount.toFixed(2)).toBe("595.00");
     expect(
       (
         await prisma.payment.findUniqueOrThrow({
@@ -445,6 +454,6 @@ describe("Phase 7 POS returns and refunds", () => {
           },
         })
       ).refundedAmount.toFixed(2),
-    ).toBe("1200.00");
+    ).toBe("1190.00");
   });
 });
