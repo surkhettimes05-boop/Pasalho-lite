@@ -10,7 +10,6 @@ import { quotePosPricing } from "../src/modules/pricing/pricing.service";
 import { commitBulkProductImport } from "../src/modules/products/bulk-import.service";
 import { createSupplier } from "../src/modules/receiving/supplier.service";
 import { postPurchaseReceipt } from "../src/modules/receiving/receipt.service";
-import { createTransfer, dispatchTransfer, markTransferReady, receiveTransfer } from "../src/modules/transfers/transfer.service";
 import { installModernPricingMock } from "../tests/helpers/modern-pricing-mock";
 
 const prefix = `CAP${Date.now().toString(36).toUpperCase()}`;
@@ -23,7 +22,6 @@ const actorRecord = await prisma.user.findUniqueOrThrow({
 });
 const owner: SessionUser = { ...actorRecord, role: Role.OWNER_ADMIN };
 const cashier: SessionUser = { ...owner, role: Role.CASHIER_STORE };
-const warehouse: SessionUser = { ...owner, role: Role.WAREHOUSE_STAFF };
 const restorePricingMock = installModernPricingMock();
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -99,21 +97,13 @@ try {
 
   const checkoutProduct = await prisma.product.findUniqueOrThrow({ where: { sku: `${prefix}-IMP-00001` } });
   const supplier = await createSupplier(owner, { name: `${prefix} test supplier`, phone: "", notes: "Disposable catalog stress fixture" });
-  await postPurchaseReceipt(warehouse, {
+  await postPurchaseReceipt(owner, {
     supplierId: supplier.id,
     supplierReference: `${prefix}-RECEIPT`,
     notes: "Disposable catalog stress checkout fixture",
     idempotencyKey: `${prefix}-RECEIPT-IDEMPOTENCY`,
     items: [{ productId: checkoutProduct.id, quantity: "3", unitCost: checkoutProduct.costPrice.toFixed(2) }],
   });
-  const transfer = await createTransfer(warehouse, { notes: `${prefix} checkout fixture`, items: [{ productId: checkoutProduct.id, requestedQuantity: "3" }] });
-  await markTransferReady(warehouse, transfer.id);
-  const dispatched = await dispatchTransfer(warehouse, transfer.id, { idempotencyKey: `${prefix}-TRANSFER-DISPATCH` });
-  await receiveTransfer(cashier, transfer.id, {
-    idempotencyKey: `${prefix}-TRANSFER-RECEIVE`,
-    items: [{ transferItemId: dispatched.items[0].id, receivedQuantity: "3", discrepancyReason: "" }],
-  });
-
   const quote = await quotePosPricing(cashier, { customerId: null, items: [{ productId: checkoutProduct.id, quantity: "1" }] });
   const sale = await finalizeSale(cashier, {
     idempotencyKey: `${prefix}-CASH-SALE`,
