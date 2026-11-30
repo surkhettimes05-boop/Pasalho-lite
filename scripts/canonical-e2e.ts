@@ -11,6 +11,7 @@ import { prisma } from "../src/lib/db";
 import { getNepalOperatingDateKey } from "../src/lib/time";
 import { recordCashMovement } from "../src/modules/cash/cash.service";
 import { createCustomer } from "../src/modules/customers/customer.service";
+import { createCreator, enrollLiteMember } from "../src/modules/membership/membership.service";
 import {
   closeOperatingDay,
   getDailyClosePreview,
@@ -31,14 +32,7 @@ import { createProduct } from "../src/modules/products/product.service";
 import { postPurchaseReceipt } from "../src/modules/receiving/receipt.service";
 import { createSupplier } from "../src/modules/receiving/supplier.service";
 import { processReturn } from "../src/modules/returns/return.service";
-import {
-  createTransfer,
-  dispatchTransfer,
-  markTransferReady,
-  receiveTransfer,
-} from "../src/modules/transfers/transfer.service";
 import { CashMovementType } from "../src/generated/prisma/client";
-import { installModernPricingMock } from "../tests/helpers/modern-pricing-mock";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -60,8 +54,6 @@ if (
   throw new Error("The operating-day rehearsal requires a generated local isolated database.");
 }
 
-const restorePricingMock = installModernPricingMock();
-
 const suffix = randomUUID().slice(0, 8);
 const ownerRecord = await prisma.user.findUniqueOrThrow({
   where: { email: process.env.SEED_OWNER_EMAIL!.toLowerCase() },
@@ -74,12 +66,7 @@ const owner = {
   role: Role.OWNER_ADMIN,
 };
 const cashier = { ...owner, role: Role.CASHIER_STORE };
-const warehouse = { ...owner, role: Role.WAREHOUSE_STAFF };
-
-const [warehouseLocation, storeLocation] = await Promise.all([
-  prisma.location.findUniqueOrThrow({ where: { code: "WAREHOUSE_MAIN" } }),
-  prisma.location.findUniqueOrThrow({ where: { code: "STORE_MAIN" } }),
-]);
+const storeLocation = await prisma.location.findUniqueOrThrow({ where: { code: "STORE_MAIN" } });
 
 const product = await createProduct(owner, {
   sku: `E2E-${suffix}`,
@@ -101,52 +88,21 @@ const supplier = await createSupplier(owner, {
   notes: "Release verification",
 });
 
-await postPurchaseReceipt(warehouse, {
+await postPurchaseReceipt(owner, {
   supplierId: supplier.id,
   supplierReference: `E2E-REC-${suffix}`,
   notes: "Canonical first cost layer",
   idempotencyKey: `e2e-receipt-${suffix}`,
-  items: [{ productId: product.id, quantity: "100", unitCost: "100.00" }],
+  items: [{ productId: product.id, quantity: "10", unitCost: "100.00" }],
 });
-await postPurchaseReceipt(warehouse, {
+await postPurchaseReceipt(owner, {
   supplierId: supplier.id,
   supplierReference: `E2E-REC2-${suffix}`,
   notes: "Canonical second cost layer",
   idempotencyKey: `e2e-receipt2-${suffix}`,
-  items: [{ productId: product.id, quantity: "100", unitCost: "120.00" }],
+  items: [{ productId: product.id, quantity: "10", unitCost: "120.00" }],
 });
 
-let warehouseBalance = await prisma.stockBalance.findUniqueOrThrow({
-  where: {
-    productId_locationId: {
-      productId: product.id,
-      locationId: warehouseLocation.id,
-    },
-  },
-});
-eq(warehouseBalance.onHand.toString(), "200", "warehouse after receipts");
-eq(warehouseBalance.averageUnitCost?.toFixed(2) ?? "MISSING", "110.00", "warehouse moving-average cost");
-
-const transfer = await createTransfer(warehouse, {
-  notes: "Canonical transfer 20",
-  items: [{ productId: product.id, requestedQuantity: "20" }],
-});
-await markTransferReady(warehouse, transfer.id);
-const dispatchedTransfer = await dispatchTransfer(warehouse, transfer.id, {
-  idempotencyKey: `e2e-transfer-dispatch-${suffix}`,
-});
-const dispatchedItem = dispatchedTransfer.items.find((item) => item.productId === product.id);
-assert(dispatchedItem, "transfer item exists after dispatch");
-eq(dispatchedItem.unitCostSnapshot?.toFixed(2) ?? "MISSING", "110.00", "transfer cost snapshot");
-
-warehouseBalance = await prisma.stockBalance.findUniqueOrThrow({
-  where: {
-    productId_locationId: {
-      productId: product.id,
-      locationId: warehouseLocation.id,
-    },
-  },
-});
 let storeBalance = await prisma.stockBalance.findUniqueOrThrow({
   where: {
     productId_locationId: {
@@ -155,28 +111,8 @@ let storeBalance = await prisma.stockBalance.findUniqueOrThrow({
     },
   },
 });
-eq(warehouseBalance.onHand.toString(), "180", "warehouse after dispatch");
-eq(storeBalance.onHand.toString(), "0", "store before transfer receive");
-
-await receiveTransfer(cashier, transfer.id, {
-  idempotencyKey: `e2e-transfer-receive-${suffix}`,
-  items: [{
-    transferItemId: dispatchedTransfer.items[0].id,
-    receivedQuantity: "20",
-    discrepancyReason: "",
-  }],
-});
-
-storeBalance = await prisma.stockBalance.findUniqueOrThrow({
-  where: {
-    productId_locationId: {
-      productId: product.id,
-      locationId: storeLocation.id,
-    },
-  },
-});
-eq(storeBalance.onHand.toString(), "20", "store after transfer receive");
-eq(storeBalance.averageUnitCost?.toFixed(2) ?? "MISSING", "110.00", "store moving-average cost after transfer");
+eq(storeBalance.onHand.toString(), "20", "store after direct receipts");
+eq(storeBalance.averageUnitCost?.toFixed(2) ?? "MISSING", "110.00", "store moving-average cost");
 
 const posDigits = suffix.replace(/\D/g, "").padEnd(7, "5").slice(0, 7);
 const posCustomer = await createCustomer(cashier, {
@@ -184,12 +120,18 @@ const posCustomer = await createCustomer(cashier, {
   name: "Canonical POS Attribution Customer",
   notes: "",
 });
-const posIdentityId = randomUUID();
-await prisma.customer.update({ where: { id: posCustomer.id }, data: { membershipIdentityId: posIdentityId } });
-restorePricingMock.setMembershipProfile(posIdentityId, {
-  membershipNumber: 42,
-  membershipTier: "REGISTERED_MEMBER",
-  membershipStatus: "SUSPENDED",
+const posCreator = await createCreator(owner, {
+  code: `E2E${suffix}`.toUpperCase(),
+  name: "Canonical Lite creator",
+  phone: `970${posDigits}`,
+});
+const posMember = await enrollLiteMember(owner, {
+  customerId: posCustomer.id,
+  tier: "REGISTERED_MEMBER",
+  creatorCode: posCreator.code,
+  phoneVerified: true,
+  verificationMethod: "IN_PERSON",
+  verificationNote: "Canonical owner confirmed customer phone in person",
 });
 
 const posSale = await finalizeSale(cashier, {
@@ -202,13 +144,14 @@ const posSale = await finalizeSale(cashier, {
 const posSaleItem = posSale.sale.items.find((item) => item.productId === product.id);
 assert(posSaleItem, "POS sale item exists after finalization");
 eq(posSaleItem.unitCostSnapshot?.toFixed(2) ?? "MISSING", "100.00", "POS sale-time unit cost snapshot");
-const posCreatorOutbox = await prisma.creatorAttributionOutbox.findUnique({
-  where: { saleId: posSale.sale.id },
+eq(posSale.sale.membershipNumberSnapshot ?? "MISSING", posMember.membershipNumber ?? "MISSING", "Lite membership snapshot");
+const posCreatorEarn = await prisma.creatorCommissionEntry.findUniqueOrThrow({
+  where: { idempotencyKey: `creator-earn:SALE:${posSale.sale.id}` },
 });
-assert(posCreatorOutbox, "verified-linked POS sale creates creator attribution outbox event");
-const posCreatorPayload = posCreatorOutbox.payload as Record<string, unknown>;
-eq(String(posCreatorPayload.cogsNpr), "300.00", "POS creator outbox COGS snapshot");
-eq(String(posCreatorPayload.costStatus), "VERIFIED", "POS creator outbox cost status");
+eq(posCreatorEarn.creatorId, posCreator.id, "Lite creator attribution");
+eq(posCreatorEarn.eligibleSpend.toFixed(2), "750.00", "Lite creator eligible spend");
+eq(posCreatorEarn.amount.toFixed(2), "7.50", "Lite creator 1 percent earn");
+eq(await prisma.creatorAttributionOutbox.count({ where: { saleId: posSale.sale.id } }), 0, "no website creator outbox for new Lite sale");
 
 storeBalance = await prisma.stockBalance.findUniqueOrThrow({
   where: {
@@ -258,6 +201,11 @@ const replayedReturn = await processReturn(cashier, {
   }],
 });
 eq(replayedReturn.id, returned.id, "cash return replay");
+const creatorReversal = await prisma.creatorCommissionEntry.findUniqueOrThrow({
+  where: { idempotencyKey: `creator-reversal:${returned.id}` },
+});
+eq(creatorReversal.amount.toFixed(2), "-2.50", "Lite creator return reversal");
+eq(await prisma.creatorCommissionEntry.count({ where: { originSourceId: posSale.sale.id, eventType: "REVERSAL" } }), 1, "creator reversal replay count");
 eq(await prisma.cashMovement.count({
   where: { referenceType: "RETURN", referenceId: returned.id },
 }), 1, "cash refund movement count");
@@ -443,13 +391,10 @@ try {
   await reloaded.$disconnect();
 }
 
-restorePricingMock();
-
 console.log(JSON.stringify({
   status: "ok",
   environment: "disposable local PostgreSQL",
-  pricingSource: "Modern Trade test double",
-  warehouseOnHand: "80",
+  pricingSource: "Lite local catalog",
   storeOnHand: "15",
   loyaltyPoints: 1,
   qrSale: "250.00",

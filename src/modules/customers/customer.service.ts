@@ -24,6 +24,11 @@ export function normalizeCustomerPhone(rawPhone: string) {
     digits = digits.slice(2);
   }
 
+  // A local ten-digit mobile can itself begin with 977; do not strip it as a country code.
+  if (digits.length === 10 && /^9[6-9]/.test(digits)) {
+    return `+977${digits}`;
+  }
+
   if (digits.startsWith("977")) {
     const local = digits.slice(3);
 
@@ -170,6 +175,7 @@ export async function getCustomerPage({
       skip: (normalizedPage - 1) * normalizedPageSize,
       take: normalizedPageSize,
       include: {
+        creator: true,
         loyaltyAccount: true,
         _count: {
           select: {
@@ -195,6 +201,7 @@ export async function getCustomerById(customerId: string) {
     prisma.customer.findUnique({
       where: { id: customerId },
       include: {
+        creator: true,
         loyaltyAccount: true,
         loyaltyTransactions: {
           orderBy: { createdAt: "desc" },

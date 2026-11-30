@@ -24,6 +24,7 @@ import {
   isLoyaltyEarningEnabled,
 } from "@/modules/loyalty/loyalty.service";
 import { quoteCustomerOrderPricing } from "@/modules/pricing/pricing.service";
+import { recordCreatorEarn } from "@/modules/creator-commission/commission.service";
 import {
   createCustomerOrderInputSchema,
   orderCommandSchema,
@@ -202,6 +203,11 @@ export async function createCustomerOrder(
             "Selected customer is unavailable.",
           );
         }
+        if (customer.membershipNumber !== quote.membershipNumber ||
+            customer.membershipTier !== quote.membershipTier ||
+            (customer.membershipStatus ?? "NOT_MEMBER") !== quote.membershipStatus) {
+          throw new BusinessError("QUOTE_MISMATCH", "Membership changed. Request a new quote.");
+        }
 
         const productIds = parsed.items.map((item) => item.productId);
         const products = await tx.product.findMany({
@@ -222,7 +228,8 @@ export async function createCustomerOrder(
         );
 
         const quoteItems = new Map(quote.items.map((item) => [item.sku, item]));
-        const prepared = parsed.items.map((item) => {
+        const prepared = [];
+        for (const item of parsed.items) {
           const product = productById.get(item.productId);
 
           if (!product || !product.active) {
@@ -244,9 +251,20 @@ export async function createCustomerOrder(
             );
           }
           const unitPrice = new Prisma.Decimal(quotedItem.appliedUnitPrice);
+          if (!product.sellingPrice.equals(quotedItem.regularUnitPrice)) {
+            throw new BusinessError("QUOTE_MISMATCH", "Catalog price changed. Request a new quote.");
+          }
+          if (quotedItem.promotionReference) {
+            const rule = await tx.memberPriceRule.findUnique({ where: { id: quotedItem.promotionReference } });
+            if (!rule || !rule.active || rule.productId !== product.id || rule.channel !== "COD" ||
+                rule.tier !== quote.membershipTier || rule.version !== quotedItem.promotionSnapshot?.version ||
+                !rule.memberPrice.equals(quotedItem.appliedUnitPrice) || rule.startsAt > new Date() || rule.endsAt <= new Date()) {
+              throw new BusinessError("QUOTE_MISMATCH", "Member price changed. Request a new quote.");
+            }
+          }
           const lineTotal = new Prisma.Decimal(quotedItem.lineTotal);
 
-          return {
+          prepared.push({
             productId: product.id,
             skuSnapshot: product.sku,
             productNameSnapshot: product.name,
@@ -254,8 +272,8 @@ export async function createCustomerOrder(
             unitPrice,
             discountAmount: new Prisma.Decimal(quotedItem.lineDiscount),
             lineTotal,
-          };
-        });
+          });
+        }
 
         const subtotal = new Prisma.Decimal(quote.subtotal).toDecimalPlaces(2);
         const discountTotal = new Prisma.Decimal(quote.discountTotal).toDecimalPlaces(2);
@@ -743,6 +761,14 @@ export async function deliverCustomerOrder(
               })
             : null;
 
+        const creatorCommission = await recordCreatorEarn(tx, {
+          customerId: order.customerId,
+          sourceType: "CUSTOMER_ORDER",
+          sourceId: order.id,
+          eligibleSpend,
+          occurredAt: now,
+        });
+
         const updated = await tx.customerOrder.update({
           where: { id: order.id },
           data: {
@@ -769,6 +795,7 @@ export async function deliverCustomerOrder(
               paymentStatus: updated.paymentStatus,
               deliveredAt: now.toISOString(),
               loyaltyPointsEarned: loyaltyTransaction?.pointsDelta ?? 0,
+              creatorCommissionNpr: creatorCommission?.amount.toFixed(2) ?? null,
             },
           },
         });

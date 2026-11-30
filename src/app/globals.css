@@ -367,6 +367,13 @@ p {
   margin-top: 1rem;
 }
 
+.panel details > summary,
+.form-grid details > summary {
+  color: var(--brand);
+  cursor: pointer;
+  font-weight: 700;
+}
+
 .form-grid label {
   display: flex;
   flex-direction: column;

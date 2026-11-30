@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Role } from "@/generated/prisma/client";
-import { linkCustomerMembershipIdentityAction } from "@/app/(app)/customers/actions";
+import { changeLiteMemberStatusAction, enrollLiteMemberAction } from "@/app/(app)/customers/actions";
 import { requirePageRole } from "@/lib/auth/require-role";
 import { formatNepalDateTime } from "@/lib/time";
 import { getCustomerById } from "@/modules/customers/customer.service";
@@ -41,15 +41,15 @@ export default async function CustomerDetailPage({
         </Link>
       </header>
 
-      {query.success === "membership-link-updated" ? (
+      {query.success === "member-enrolled" || query.success === "member-status-updated" ? (
         <p className="success-message" role="status">
-          The modern-trade membership identity link was updated.
+          Lite membership updated.
         </p>
       ) : null}
 
       {query.error ? (
         <p className="error-message" role="alert">
-          Membership link could not be updated ({query.error}).
+          Membership could not be updated ({query.error}).
         </p>
       ) : null}
 
@@ -63,52 +63,52 @@ export default async function CustomerDetailPage({
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">Authoritative pricing</p>
-              <h3>Modern-trade membership identity</h3>
+              <p className="eyebrow">Lite membership</p>
+              <h3>Member enrollment and creator attribution</h3>
               <p className="muted">
-                The link is verified against the customer phone by modern-trade.
-                Lite does not store a membership tier or status.
+                Verify the customer phone before enrolling. Creator attribution is fixed at enrollment.
               </p>
             </div>
           </div>
-          {customer.membershipIdentityId ? (
-            <p className="muted">
-              Linked customer reference: {customer.membershipIdentityId}
-            </p>
-          ) : (
-            <p className="muted">No modern-trade identity is linked.</p>
-          )}
-          {!customer.membershipIdentityId ? (
-            <form
-              action={linkCustomerMembershipIdentityAction}
-              className="form-grid"
-            >
+          {customer.membershipNumber === null ? (
+            <form action={enrollLiteMemberAction} className="form-grid">
               <input type="hidden" name="customerId" value={customer.id} />
-              <label className="span-2">
-                Modern-trade customer reference
-                <input
-                  name="membershipIdentityId"
-                  inputMode="text"
-                  autoComplete="off"
-                  placeholder="Customer UUID"
-                />
+              <label>Tier
+                <select name="tier" required>
+                  <option value="REGISTERED_MEMBER">Registered member</option>
+                  <option value="FOUNDING_1000">Founding 1,000</option>
+                </select>
               </label>
+              <label>Creator code (optional)
+                <input name="creatorCode" autoComplete="off" placeholder="Creator code" />
+              </label>
+              <label>Phone verification method
+                <select name="verificationMethod" required><option value="IN_PERSON">In person</option><option value="CALLBACK">Call back</option></select>
+              </label>
+              <label>Verification note<input name="verificationNote" required minLength={3} placeholder="How was the number confirmed?" /></label>
+              <label className="span-2"><input name="phoneVerified" type="checkbox" required /> I verified this customer&apos;s mobile number.</label>
               <div className="form-actions span-2">
                 <button className="primary-button" type="submit">
-                  Verify and link customer
+                  Enroll verified customer
                 </button>
               </div>
             </form>
-          ) : null}
-          {customer.membershipIdentityId ? (
-            <form action={linkCustomerMembershipIdentityAction}>
+          ) : (
+            <div>
+              <p>Member #{customer.membershipNumber} · {customer.membershipTier} · {customer.membershipStatus}</p>
+              <p className="muted">Creator: {customer.creator ? `${customer.creator.name} (${customer.creator.code})` : "None"}</p>
+              <form action={changeLiteMemberStatusAction} className="form-grid">
               <input type="hidden" name="customerId" value={customer.id} />
-              <input type="hidden" name="membershipIdentityId" value="" />
-              <button className="link-button danger-link" type="submit">
-                Unlink modern-trade customer
-              </button>
-            </form>
-          ) : null}
+              <label>Status
+                <select name="status" defaultValue={customer.membershipStatus ?? "ACTIVE"}>
+                  <option value="ACTIVE">Active</option><option value="SUSPENDED">Suspended</option><option value="CANCELLED">Cancelled</option>
+                </select>
+              </label>
+              <label>Reason<input name="reason" required minLength={3} /></label>
+              <div className="form-actions span-2"><button className="primary-button" type="submit">Update status</button></div>
+              </form>
+            </div>
+          )}
         </section>
       ) : null}
 

@@ -16,7 +16,7 @@ afterAll(async () => {
 });
 
 describe("Phase 0 foundation", () => {
-  it("seeds exactly the required V1 operating locations", async () => {
+  it("seeds the store and a legacy warehouse test fixture", async () => {
     const warehouse = await prisma.location.findUnique({
       where: { code: "WAREHOUSE_MAIN" },
     });
@@ -25,7 +25,7 @@ describe("Phase 0 foundation", () => {
     });
 
     expect(warehouse).toMatchObject({
-      name: "Central Warehouse",
+      name: "Legacy Test Warehouse",
       type: LocationType.WAREHOUSE,
       active: true,
     });

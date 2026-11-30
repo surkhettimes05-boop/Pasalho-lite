@@ -9,7 +9,6 @@ import { getProvisionCandidates, ingestOfflineSale, listOfflineReviews, provisio
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
-import { createTransfer, dispatchTransfer, markTransferReady, receiveTransfer } from "@/modules/transfers/transfer.service";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 let owner: SessionUser;
@@ -30,10 +29,6 @@ beforeAll(async () => {
   productId = product.id;
   const supplier = await createSupplier(owner, { name: `Offline Supplier ${suffix}`, phone: "", notes: "" });
   await postPurchaseReceipt(owner, { supplierId: supplier.id, supplierReference: `OFF-${suffix}`, notes: "", idempotencyKey: `offline-receipt-${suffix}`, items: [{ productId, quantity: "10", unitCost: "40.00" }] });
-  const transfer = await createTransfer(owner, { notes: "Offline test stock", items: [{ productId, requestedQuantity: "10" }] });
-  await markTransferReady(owner, transfer.id);
-  const dispatched = await dispatchTransfer(owner, transfer.id, { idempotencyKey: `offline-dispatch-${suffix}` });
-  await receiveTransfer(owner, transfer.id, { idempotencyKey: `offline-receive-${suffix}`, items: [{ transferItemId: dispatched.items[0].id, receivedQuantity: "10", discrepancyReason: "" }] });
 });
 afterAll(() => restoreMock?.());
 

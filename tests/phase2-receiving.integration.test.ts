@@ -78,7 +78,7 @@ beforeAll(async () => {
   supplierId = supplier.id;
 });
 
-describe("Phase 2 warehouse receiving", () => {
+describe("Phase 2 direct store receiving", () => {
   it("rejects receipt posting from a cashier role", async () => {
     const cashier: SessionUser = {
       ...owner,
@@ -102,7 +102,7 @@ describe("Phase 2 warehouse receiving", () => {
     ).rejects.toBeInstanceOf(AuthorizationError);
   });
 
-  it("posts 100 units into warehouse exactly once", async () => {
+  it("posts 100 units into store exactly once", async () => {
     const receipt = await postPurchaseReceipt(warehouseActor, {
       supplierId,
       supplierReference: `INV-${suffix}`,
@@ -125,7 +125,7 @@ describe("Phase 2 warehouse receiving", () => {
     expect(receipt.items[0].unitCost.toFixed(2)).toBe("50.00");
     expect(receipt.items[0].lineTotal.toFixed(2)).toBe("5000.00");
 
-    const warehouseBalance = await prisma.stockBalance.findUniqueOrThrow({
+    const warehouseBalance = await prisma.stockBalance.findUnique({
       where: {
         productId_locationId: {
           productId,
@@ -142,9 +142,8 @@ describe("Phase 2 warehouse receiving", () => {
       },
     });
 
-    expect(warehouseBalance.onHand.toString()).toBe("100");
-    expect(warehouseBalance.reserved.toString()).toBe("0");
-    expect(storeBalance.onHand.toString()).toBe("0");
+    expect(warehouseBalance).toBeNull();
+    expect(storeBalance.onHand.toString()).toBe("100");
     expect(storeBalance.reserved.toString()).toBe("0");
 
     const movements = await prisma.inventoryMovement.findMany({
@@ -163,7 +162,7 @@ describe("Phase 2 warehouse receiving", () => {
 
     const reconciliation = await reconcileInventoryBalance(
       productId,
-      warehouseId,
+      storeId,
     );
 
     expect(reconciliation.matches).toBe(true);
@@ -214,18 +213,18 @@ describe("Phase 2 warehouse receiving", () => {
         productId,
       },
     });
-    const warehouseBalance = await prisma.stockBalance.findUniqueOrThrow({
+    const storeBalance = await prisma.stockBalance.findUniqueOrThrow({
       where: {
         productId_locationId: {
           productId,
-          locationId: warehouseId,
+          locationId: storeId,
         },
       },
     });
 
     expect(receiptCount).toBe(1);
     expect(movementCount).toBe(1);
-    expect(warehouseBalance.onHand.toString()).toBe("100");
+    expect(storeBalance.onHand.toString()).toBe("100");
   });
 
   it("rejects reuse of the receipt idempotency key for different contents", async () => {
@@ -247,16 +246,16 @@ describe("Phase 2 warehouse receiving", () => {
       code: "IDEMPOTENCY_CONFLICT",
     });
 
-    const warehouseBalance = await prisma.stockBalance.findUniqueOrThrow({
+    const storeBalance = await prisma.stockBalance.findUniqueOrThrow({
       where: {
         productId_locationId: {
           productId,
-          locationId: warehouseId,
+          locationId: storeId,
         },
       },
     });
 
-    expect(warehouseBalance.onHand.toString()).toBe("100");
+    expect(storeBalance.onHand.toString()).toBe("100");
   });
 
   it("rejects duplicate product lines within one receipt", async () => {
@@ -328,7 +327,7 @@ describe("Phase 2 warehouse receiving", () => {
     expect(persisted.quantity.toString()).toBe("100");
   });
 
-  it("records receiving only against the central warehouse", async () => {
+  it("records receiving only against the store", async () => {
     const movements = await prisma.inventoryMovement.findMany({
       where: {
         referenceType: "PURCHASE_RECEIPT",
@@ -340,8 +339,8 @@ describe("Phase 2 warehouse receiving", () => {
     });
 
     expect(movements).toHaveLength(1);
-    expect(movements[0].location.id).toBe(warehouseId);
-    expect(movements[0].location.type).toBe(LocationType.WAREHOUSE);
-    expect(movements[0].location.code).toBe("WAREHOUSE_MAIN");
+    expect(movements[0].location.id).toBe(storeId);
+    expect(movements[0].location.type).toBe(LocationType.STORE);
+    expect(movements[0].location.code).toBe("STORE_MAIN");
   });
 });

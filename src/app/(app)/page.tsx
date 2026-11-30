@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Role } from "@/generated/prisma/client";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { getDashboardReport } from "@/modules/reports/report.service";
@@ -135,9 +136,11 @@ export default async function DashboardPage() {
           <Link className="secondary-light-button" href="/orders">
             Orders
           </Link>
-          <Link className="secondary-light-button" href="/transfers">
-            Transfers
-          </Link>
+          {user.role !== Role.CASHIER_STORE ? (
+            <Link className="secondary-light-button" href="/receiving">
+              Receive Stock
+            </Link>
+          ) : null}
           <Link className="secondary-light-button" href="/daily-close">
             Daily Close
           </Link>

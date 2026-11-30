@@ -8,6 +8,7 @@ type ProductOption = {
   barcode: string | null;
   name: string;
   unit: string;
+  costPrice: string;
 };
 
 type SupplierOption = {
@@ -20,6 +21,7 @@ type ReceiptLine = {
   productKey: string;
   quantity: string;
   unitCost: string;
+  unitCostEdited: boolean;
 };
 
 function addedLine(): ReceiptLine {
@@ -28,6 +30,7 @@ function addedLine(): ReceiptLine {
     productKey: "",
     quantity: "1",
     unitCost: "0.00",
+    unitCostEdited: false,
   };
 }
 
@@ -48,6 +51,7 @@ export function ReceiveStockForm({
       productKey: "",
       quantity: "1",
       unitCost: "0.00",
+      unitCostEdited: false,
     },
   ]);
 
@@ -67,13 +71,26 @@ export function ReceiveStockForm({
 
   function updateLine(
     key: string,
-    field: keyof Omit<ReceiptLine, "key">,
+    field: "productKey" | "quantity" | "unitCost",
     nextValue: string,
   ) {
     setLines((current) =>
-      current.map((line) =>
-        line.key === key ? { ...line, [field]: nextValue } : line,
-      ),
+      current.map((line) => {
+        if (line.key !== key) return line;
+        if (field === "unitCost") {
+          return { ...line, unitCost: nextValue, unitCostEdited: true };
+        }
+        if (field === "productKey" && !line.unitCostEdited) {
+          const raw = nextValue.trim();
+          const product = productByKey.get(raw.toUpperCase()) ?? productByKey.get(raw);
+          return {
+            ...line,
+            productKey: nextValue,
+            unitCost: product?.costPrice ?? "0.00",
+          };
+        }
+        return { ...line, [field]: nextValue };
+      }),
     );
   }
 
@@ -95,7 +112,11 @@ export function ReceiveStockForm({
       <div className="form-grid">
         <label>
           Supplier
-          <select name="supplierId" required defaultValue="">
+          <select
+            name="supplierId"
+            required
+            defaultValue={suppliers.length === 1 ? suppliers[0].id : ""}
+          >
             <option value="" disabled>
               Select supplier
             </option>
@@ -181,7 +202,7 @@ export function ReceiveStockForm({
               </label>
 
               <label>
-                Unit cost (NPR)
+                Unit cost (NPR, confirm invoice)
                 <input
                   name={`unitCost_${index}`}
                   inputMode="decimal"
@@ -238,7 +259,7 @@ export function ReceiveStockForm({
       <div className="receive-submit">
         <p className="muted">
           Posting records the current server time and immediately adds the
-          received quantity to central warehouse stock.
+          received quantity to store stock for POS and orders.
         </p>
         <button className="primary-button" type="submit">
           Post receipt

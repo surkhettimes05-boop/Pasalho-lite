@@ -2,6 +2,22 @@
 
 This file records decisions that should not be reopened casually during V1 implementation.
 
+## D-028 Current stock location: store only
+
+Pasalho has no physical warehouse at this stage. Supplier deliveries are
+received directly into `STORE_MAIN`; the same posted receipt, immutable
+`PURCHASE_RECEIPT` movement, stock balance update, cost calculation, and
+idempotency rules still apply. POS and COD consume that store stock. The
+warehouse-to-store transfer workflow is inactive in normal operations.
+
+Existing warehouse locations, balances, movements, and transfer records remain
+in the database for audit and data migration; they must never be deleted or
+silently rewritten. A future warehouse rollout requires a new explicit decision.
+This decision supersedes the warehouse portions of D-001 and D-004 and any
+older warehouse-first workflow text below.
+
+Status: LOCKED by owner request on 2026-11-30.
+
 ## D-001 Product scope
 
 Pasalho Lite V1 supports:
@@ -32,13 +48,10 @@ Use a modular monolith:
 - one PostgreSQL database
 - Prisma ORM
 
-Pasalho Lite remains a modular monolith and does not add another service or
-database. The approved modern-trade integration is a narrow, authenticated,
-server-to-server dependency for membership identity verification and pricing
-quotes. Modern-trade is authoritative for membership, promotions, and prices;
-Lite must not implement a local promotion or member-pricing engine. A pricing
-service outage blocks ordinary online sale finalization. D-022 defines a
-separately approved offline cash exception; Lite catalog prices remain unusable.
+Pasalho Lite remains a modular monolith with one PostgreSQL database.
+Decision D-027 makes Lite authoritative for its own membership, POS/COD member
+prices, and creator commission ledger. The Modern Trade website is a read-only
+display consumer for Lite commission data. Lite sales do not depend on it.
 
 Status: LOCKED
 
@@ -221,16 +234,15 @@ Status: LOCKED
 
 ## D-021 COD pricing channel
 
-Lite WhatsApp/phone COD orders use a distinct Modern-trade `COD` pricing
-channel. COD promotions must be explicitly eligible and do not inherit Web or
-POS eligibility.
+Lite WhatsApp/phone COD orders use a distinct local `COD` member-price channel.
+COD prices must be explicitly eligible and do not inherit POS eligibility.
 
 Status: LOCKED
 
 ## D-022 Scoped offline cash POS exception
 
 Owner-approved terminals may complete anonymous, cash-only, whole-unit sales
-for a selected SKU whitelist using the latest authorized Modern-trade regular
+for a selected SKU whitelist using the latest owner-approved Lite regular
 price catalog snapshot. The approved regular prices are tax inclusive; no
 separate tax is calculated. No member pricing, promotion, customer identity,
 loyalty earning, QR payment, return, or COD action is available offline.
@@ -320,3 +332,29 @@ provisioning. Missing or invalid prices remain unavailable; no fallback price
 is permitted.
 
 Status: APPROVED for isolated Windows pilot certification on 2026-11-28
+
+## D-027 Lite-owned membership, member prices, and creator commission
+
+Owner/Admin verifies a customer's phone and enrolls that customer in Lite as
+Registered Member or Founding 1,000. A saved phone alone confers no membership.
+The enrollment may link one active creator code; this acquisition link is fixed
+and cannot be changed by a cashier. Lite's product selling price is the regular
+price. Owner/Admin configures a per-SKU, per-tier, per-channel member price for
+POS or COD with effective dates. The Lite server calculates and validates a
+short-lived quote. No browser-supplied price, tier, or discount is authoritative.
+
+A linked creator earns 1.00% of every eligible paid Lite merchandise purchase
+after member discount, excluding delivery charges. POS earns at finalization;
+COD earns only at delivered and paid. The rate and amount are snapshotted in an
+immutable ledger entry within the sale/delivery transaction. Returns create
+compensating entries. Each purchase or return is idempotent. Earnings are
+pending for 14 days; no automatic payout is authorized. Lite owns this ledger.
+The website may read Lite totals through an authenticated read-only endpoint;
+website downtime must never block Lite sales or commission accounting.
+
+Earlier Modern Trade membership/pricing/creator-ledger statements in this
+document are superseded for Lite POS/COD transactions. Website transactions
+remain under the website's own rules.
+
+Status: APPROVED by user request on 2026-11-29; implementation requires
+acceptance verification before production use.

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   InventoryMovementType,
@@ -18,17 +19,13 @@ import {
 } from "@/modules/pricing/pricing.service";
 import { adjustInventory, reconcileInventoryBalance } from "@/modules/inventory/inventory.service";
 import { createCustomer } from "@/modules/customers/customer.service";
+import { changeLiteMemberStatus, createCreator, enrollLiteMember, saveMemberPriceRule } from "@/modules/membership/membership.service";
 import { finalizeSale } from "@/modules/pos/pos.service";
 import { createProduct, updateProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
-import {
-  createTransfer,
-  dispatchTransfer,
-  markTransferReady,
-  receiveTransfer,
-} from "@/modules/transfers/transfer.service";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
+import { GET as getCreatorCommissionFeed } from "@/app/api/internal/creator-commissions/route";
 
 const suffix = randomUUID().slice(0, 8);
 const primarySaleKey = `phase4-sale-${suffix}`;
@@ -104,31 +101,6 @@ beforeAll(async () => {
     ],
   });
 
-  const transfer = await createTransfer(warehouseActor, {
-    notes: "Move POS test stock to store",
-    items: [
-      {
-        productId,
-        requestedQuantity: "20",
-      },
-    ],
-  });
-
-  await markTransferReady(warehouseActor, transfer.id);
-  const dispatched = await dispatchTransfer(warehouseActor, transfer.id, {
-    idempotencyKey: `phase4-transfer-dispatch-${suffix}`,
-  });
-
-  await receiveTransfer(cashier, transfer.id, {
-    idempotencyKey: `phase4-transfer-receive-${suffix}`,
-    items: [
-      {
-        transferItemId: dispatched.items[0].id,
-        receivedQuantity: "20",
-        discrepancyReason: "",
-      },
-    ],
-  });
 });
 
 afterAll(() => restorePricingMock?.());
@@ -285,17 +257,17 @@ describe("Phase 4 POS", () => {
     ).toBe(1);
   });
 
-  it("persists the Modern Trade member quote and payment", async () => {
+  it("persists the Lite member quote, payment and creator commission", async () => {
     const customer = await createCustomer(cashier, {
       phone: `96${suffix.replace(/\D/g, "").padEnd(8, "6").slice(0, 8)}`,
       name: "Pricing Quote Member",
       notes: "",
     });
-    const membershipIdentityId = randomUUID();
-    await prisma.customer.update({
-      where: { id: customer.id },
-      data: { membershipIdentityId },
-    });
+    const creator = await createCreator(owner, { code: `HARI${suffix}`.toUpperCase(), name: "Hari", phone: `97${suffix.replace(/\D/g, "").padEnd(8, "7").slice(0, 8)}` });
+    const member = await enrollLiteMember(owner, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    await expect(enrollLiteMember(cashier, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" })).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(prisma.customer.update({ where: { id: customer.id }, data: { creatorId: null } })).rejects.toThrow();
+    await saveMemberPriceRule(owner, { productId, tier: "REGISTERED_MEMBER", channel: "POS", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
 
     const result = await finalizeSale(cashier, {
       idempotencyKey: `phase4-member-pricing-${suffix}`,
@@ -312,10 +284,10 @@ describe("Phase 4 POS", () => {
     expect(result.sale.currency).toBe("NPR");
     expect(result.sale.membershipTierSnapshot).toBe("REGISTERED_MEMBER");
     expect(result.sale.membershipStatusSnapshot).toBe("ACTIVE");
-    expect(result.sale.membershipNumberSnapshot).toBe(1);
+    expect(result.sale.membershipNumberSnapshot).toBe(member.membershipNumber);
     expect(result.sale.pricingQuoteSnapshot).toMatchObject({
-      customerReference: membershipIdentityId,
-      membershipNumber: 1,
+      customerReference: customer.id,
+      membershipNumber: member.membershipNumber,
       discountTotal: "5.00",
       finalTotal: "95.00",
     });
@@ -325,7 +297,53 @@ describe("Phase 4 POS", () => {
     expect(result.sale.items[0].lineTotal.toFixed(2)).toBe("100.00");
     expect(result.sale.items[0].promotionSnapshot).not.toBeNull();
     expect(result.payment.amount.toFixed(2)).toBe("95.00");
+    const commission = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:SALE:${result.sale.id}` } });
+    expect(commission.amount.toFixed(2)).toBe("0.95");
+    expect(commission.creatorId).toBe(creator.id);
+    expect(commission.availableAt.getTime()).toBeGreaterThan(Date.now() + 13 * 86_400_000);
     expect((await storeBalance()).onHand.toString()).toBe("16");
+
+    const exampleProduct = await createProduct(owner, {
+      sku: `MEMBER-EXAMPLE-${suffix}`, barcode: `65${suffix.replace(/\D/g, "").padEnd(10, "5").slice(0, 10)}`,
+      name: "Member commission example", category: "Test", unit: "pcs",
+      costPrice: "700.00", sellingPrice: "1000.00", mrp: "1100.00",
+      warehouseMinStock: "0", storeMinStock: "0", active: true,
+    });
+    const warehouse = await prisma.location.findFirstOrThrow({ where: { type: "WAREHOUSE", active: true } });
+    await adjustInventory(owner, { productId: exampleProduct.id, locationId: warehouse.id, direction: "IN", quantity: "1", reason: "Member commission acceptance warehouse stock", idempotencyKey: `phase4-member-example-warehouse-${suffix}` });
+    await adjustInventory(owner, { productId: exampleProduct.id, locationId: storeId, direction: "IN", quantity: "2", reason: "Member commission acceptance store stock", idempotencyKey: `phase4-member-example-store-${suffix}` });
+    await saveMemberPriceRule(owner, { productId: exampleProduct.id, tier: "REGISTERED_MEMBER", channel: "POS", memberPrice: "900.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
+    const exampleInput = { idempotencyKey: `phase4-member-example-${suffix}`, paymentMethod: PaymentMethod.CASH, customerId: customer.id, items: [{ productId: exampleProduct.id, quantity: "1" }] };
+    const example = await finalizeSale(cashier, exampleInput);
+    const replay = await finalizeSale(cashier, exampleInput);
+    expect(replay.sale.id).toBe(example.sale.id);
+    expect(example.sale.subtotal.toFixed(2)).toBe("1000.00");
+    expect(example.sale.discountTotal.toFixed(2)).toBe("100.00");
+    expect(example.sale.total.toFixed(2)).toBe("900.00");
+    expect((await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:SALE:${example.sale.id}` } })).amount.toFixed(2)).toBe("9.00");
+    expect(await prisma.creatorCommissionEntry.count({ where: { sourceId: example.sale.id, eventType: "EARN" } })).toBe(1);
+    const previousFeedToken = process.env.LITE_CREATOR_DASHBOARD_TOKEN;
+    process.env.LITE_CREATOR_DASHBOARD_TOKEN = "phase4-read-only-dashboard-test-token-12345";
+    try {
+      const feedUrl = `http://localhost/api/internal/creator-commissions?code=${creator.code}`;
+      expect((await getCreatorCommissionFeed(new NextRequest(feedUrl))).status).toBe(401);
+      const feed = await getCreatorCommissionFeed(new NextRequest(feedUrl, { headers: { authorization: `Bearer ${process.env.LITE_CREATOR_DASHBOARD_TOKEN}` } }));
+      expect(feed.status).toBe(200);
+      const feedBody = await feed.json();
+      expect(feedBody).toMatchObject({ code: creator.code, balance_npr: "9.95" });
+      expect(feedBody.recent[0].amount_npr).toBe("9.00");
+    } finally {
+      if (previousFeedToken === undefined) delete process.env.LITE_CREATOR_DASHBOARD_TOKEN;
+      else process.env.LITE_CREATOR_DASHBOARD_TOKEN = previousFeedToken;
+    }
+  });
+
+  it("rejects creator self-referral during owner enrollment", async () => {
+    const phone = `99${suffix.replace(/\D/g, "").padEnd(8, "3").slice(0, 8)}`;
+    const customer = await createCustomer(cashier, { phone, name: "Self referral customer", notes: "" });
+    const creator = await createCreator(owner, { code: `SELF${suffix}`.toUpperCase(), name: "Self referral creator", phone });
+    await expect(enrollLiteMember(owner, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" })).rejects.toMatchObject({ code: "SELF_REFERRAL" });
+    expect((await prisma.customer.findUniqueOrThrow({ where: { id: customer.id } })).membershipNumber).toBeNull();
   });
 
   it("does not queue creator credit for a cashier-entered unverified phone", async () => {
@@ -347,22 +365,14 @@ describe("Phase 4 POS", () => {
 
   it("shows verified founding membership and excludes suspended pricing", async () => {
     const founding = await createCustomer(cashier, {
-      phone: `91${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
+      phone: `98${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
       name: "Founding Pricing Member",
       notes: "",
     });
-    const foundingIdentity = randomUUID();
-    await prisma.customer.update({
-      where: { id: founding.id },
-      data: { membershipIdentityId: foundingIdentity },
-    });
-    restorePricingMock.setMembershipProfile(foundingIdentity, {
-      membershipNumber: 1000,
-      membershipTier: "FOUNDING_1000",
-      membershipStatus: "ACTIVE",
-    });
+    const foundingMember = await enrollLiteMember(owner, { customerId: founding.id, tier: "FOUNDING_1000", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    await saveMemberPriceRule(owner, { productId, tier: "FOUNDING_1000", channel: "POS", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
     expect(await getPosMembershipSnapshot(cashier, founding.id)).toMatchObject({
-      membershipNumber: 1000,
+      membershipNumber: foundingMember.membershipNumber,
       membershipTier: "FOUNDING_1000",
       membershipStatus: "ACTIVE",
     });
@@ -371,27 +381,19 @@ describe("Phase 4 POS", () => {
       customerId: founding.id,
       items: [{ productId, quantity: "1.25" }],
     });
-    expect(foundingQuote.membershipNumber).toBe(1000);
+    expect(foundingQuote.membershipNumber).toBe(foundingMember.membershipNumber);
     expect(foundingQuote.membershipTier).toBe("FOUNDING_1000");
     expect(foundingQuote.membershipStatus).toBe("ACTIVE");
     expect(foundingQuote.items[0].lineDiscount).toBe("6.25");
     expect(foundingQuote.items[0].lineTotal).toBe("118.75");
 
     const suspended = await createCustomer(cashier, {
-      phone: `92${suffix.replace(/\D/g, "").padEnd(8, "2").slice(0, 8)}`,
+      phone: `99${suffix.replace(/\D/g, "").padEnd(8, "2").slice(0, 8)}`,
       name: "Suspended Pricing Member",
       notes: "",
     });
-    const suspendedIdentity = randomUUID();
-    await prisma.customer.update({
-      where: { id: suspended.id },
-      data: { membershipIdentityId: suspendedIdentity },
-    });
-    restorePricingMock.setMembershipProfile(suspendedIdentity, {
-      membershipNumber: 1001,
-      membershipTier: "REGISTERED_MEMBER",
-      membershipStatus: "SUSPENDED",
-    });
+    await enrollLiteMember(owner, { customerId: suspended.id, tier: "REGISTERED_MEMBER", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    await changeLiteMemberStatus(owner, { customerId: suspended.id, status: "SUSPENDED", reason: "Test suspension" });
     const suspendedQuote = await quotePosPricing(cashier, {
       customerId: suspended.id,
       items: [{ productId, quantity: "1" }],

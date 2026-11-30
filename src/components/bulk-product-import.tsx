@@ -9,8 +9,8 @@ import {
 import type { BulkProductPreview } from "@/modules/products/bulk-import.schemas";
 
 const TEMPLATE = [
-  "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Warehouse Minimum,Store Minimum,Active",
-  "COKE-250,8901764012345,Coca-Cola 250 ml,Beverages,pcs,90,120,120,24,10,true",
+  "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Store Minimum,Active",
+  "COKE-250,8901764012345,Coca-Cola 250 ml,Beverages,pcs,90,120,120,10,true",
 ].join("\n");
 
 function newBatchKey() {

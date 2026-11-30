@@ -120,18 +120,18 @@ export async function postPurchaseReceipt(
           );
         }
 
-        const warehouse = await tx.location.findFirst({
+        const store = await tx.location.findFirst({
           where: {
-            code: "WAREHOUSE_MAIN",
-            type: LocationType.WAREHOUSE,
+            code: "STORE_MAIN",
+            type: LocationType.STORE,
             active: true,
           },
         });
 
-        if (!warehouse) {
+        if (!store) {
           throw new BusinessError(
-            "WAREHOUSE_NOT_FOUND",
-            "The V1 warehouse is not available.",
+            "STORE_NOT_FOUND",
+            "The store is not available.",
           );
         }
 
@@ -176,7 +176,7 @@ export async function postPurchaseReceipt(
             where: {
               productId_locationId: {
                 productId: item.productId,
-                locationId: warehouse.id,
+                locationId: store.id,
               },
             },
           });
@@ -194,7 +194,7 @@ export async function postPurchaseReceipt(
 
           await recordPhysicalInventoryMovement(tx, {
             productId: item.productId,
-            locationId: warehouse.id,
+            locationId: store.id,
             type: InventoryMovementType.PURCHASE_RECEIPT,
             quantityDelta: quantity,
             referenceType: "PURCHASE_RECEIPT",
@@ -205,7 +205,7 @@ export async function postPurchaseReceipt(
           });
           await applyInboundAverageUnitCost(tx, {
             productId: item.productId,
-            locationId: warehouse.id,
+            locationId: store.id,
             previousQuantity,
             previousAverageUnitCost: previousAverageCost,
             incomingQuantity: quantity,
@@ -228,8 +228,8 @@ export async function postPurchaseReceipt(
               itemCount: parsed.items.length,
             },
             metadata: {
-              warehouseId: warehouse.id,
-              warehouseCode: warehouse.code,
+              locationId: store.id,
+              locationCode: store.code,
             },
           },
         });

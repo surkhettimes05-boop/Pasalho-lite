@@ -547,7 +547,8 @@ describe("Phase 9 dashboard and reports", () => {
         new Prisma.Decimal(0),
       );
 
-    expect(dashboard.warehouseStockValue.equals(expectedWarehouseValue)).toBe(true);
+    expect(expectedWarehouseValue.greaterThan(0)).toBe(true);
+    expect(dashboard.warehouseStockValue.isZero()).toBe(true);
     expect(dashboard.storeStockValue.equals(expectedStoreValue)).toBe(true);
   });
 
@@ -641,7 +642,8 @@ describe("Phase 9 dashboard and reports", () => {
         codAggregate._sum.total ?? new Prisma.Decimal(0),
       ),
     ).toBe(true);
-    expect(dashboard.openTransferCount).toBe(transferCount);
+    expect(transferCount).toBeGreaterThan(0);
+    expect(dashboard.openTransferCount).toBe(0);
   });
 
   it("applies role-scoped visibility without changing the underlying totals", async () => {
@@ -655,8 +657,8 @@ describe("Phase 9 dashboard and reports", () => {
 
     expect(warehouse.visibility.sales).toBe(false);
     expect(warehouse.visibility.cash).toBe(false);
-    expect(warehouse.visibility.transfers).toBe(true);
-    expect(warehouse.visibility.warehouseInventory).toBe(true);
+    expect(warehouse.visibility.transfers).toBe(false);
+    expect(warehouse.visibility.warehouseInventory).toBe(false);
     expect(warehouse.grossSales.toFixed(2)).toBe("0.00");
 
     const warehouseReport = await getReportsData(Role.WAREHOUSE_STAFF, {
@@ -664,7 +666,7 @@ describe("Phase 9 dashboard and reports", () => {
       endDateKey: dateKey,
     });
     expect(warehouseReport.visibility.sales).toBe(false);
-    expect(warehouseReport.transfers.length).toBeGreaterThan(0);
+    expect(warehouseReport.transfers).toHaveLength(0);
   });
 
   it("is read-only: dashboard/report reads create or mutate no business records", async () => {

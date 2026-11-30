@@ -1,5 +1,9 @@
 # Pasalho Lite V1 — Roles & Permissions
 
+Under D-028, receiving increases store stock directly. The existing
+`WAREHOUSE_STAFF` role remains in the schema for previously assigned users and
+may post receipts, but no warehouse location or transfer is required for new stock.
+
 ## 1. Roles
 
 V1 uses only three operational roles:
@@ -29,8 +33,9 @@ Avoid adding fine-grained role complexity until real operations require it. All 
 | Finalize POS sale | Yes | Yes | No |
 | Request/validate POS pricing quote | Yes | Yes | No |
 | Create customer | Yes | Yes | No |
-| Link/unlink modern-trade membership identity | Yes | No | No |
-| View SKU/pricing reconciliation report | Yes | No | No |
+| Enroll member and change member status | Yes | No | No |
+| Create creator and set POS/COD member price | Yes | No | No |
+| View creator commission ledger | Yes | No | No |
 | View customer purchase history | Yes | Yes as needed | No |
 | Create WhatsApp/COD order | Yes | Yes | No |
 | Confirm COD order | Yes | Yes | No |

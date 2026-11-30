@@ -6,6 +6,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { createCustomer } from "@/modules/customers/customer.service";
+import { enrollLiteMember, saveMemberPriceRule } from "@/modules/membership/membership.service";
 import {
   cancelCustomerOrder,
   confirmCustomerOrder,
@@ -15,12 +16,6 @@ import {
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
-import {
-  createTransfer,
-  dispatchTransfer,
-  markTransferReady,
-  receiveTransfer,
-} from "@/modules/transfers/transfer.service";
 import {
   installModernPricingMock,
   type ModernPricingMockCleanup,
@@ -88,22 +83,6 @@ beforeAll(async () => {
     items: [{ productId, quantity: "10", unitCost: "40.00" }],
   });
 
-  const transfer = await createTransfer(warehouse, {
-    notes: "",
-    items: [{ productId, requestedQuantity: "10" }],
-  });
-  await markTransferReady(warehouse, transfer.id);
-  const sent = await dispatchTransfer(warehouse, transfer.id, {
-    idempotencyKey: `p6-edge-out-${suffix}`,
-  });
-  await receiveTransfer(cashier, transfer.id, {
-    idempotencyKey: `p6-edge-in-${suffix}`,
-    items: [{
-      transferItemId: sent.items[0].id,
-      receivedQuantity: "10",
-      discrepancyReason: "",
-    }],
-  });
 });
 
 afterAll(() => restorePricingMock?.());
@@ -186,7 +165,7 @@ describe("Phase 6 COD safeguards", () => {
     ).toBe(1);
   });
 
-  it("fails safely when authoritative COD pricing is unavailable", async () => {
+  it("creates COD order when the website pricing service is unavailable", async () => {
     const key = `p6-edge-pricing-down-${suffix}`;
     const paymentsBefore = await prisma.payment.count();
     const originalFetch = globalThis.fetch;
@@ -197,18 +176,15 @@ describe("Phase 6 COD safeguards", () => {
       });
 
     try {
-      await expect(
-        createCustomerOrder(cashier, {
+      const order = await createCustomerOrder(cashier, {
           customerId,
           addressText: "Pricing unavailable address",
           deliveryCharge: "0",
           notes: "",
           idempotencyKey: key,
           items: [{ productId, quantity: "1" }],
-        }),
-      ).rejects.toMatchObject<Partial<BusinessError>>({
-        code: "PRICING_SERVICE_UNAVAILABLE",
-      });
+        });
+      expect(order.total.toFixed(2)).toBe("100.00");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -217,26 +193,18 @@ describe("Phase 6 COD safeguards", () => {
       await prisma.customerOrder.count({
         where: { createIdempotencyKey: key },
       }),
-    ).toBe(0);
-    expect(await prisma.payment.count()).toBe(paymentsBefore);
+    ).toBe(1);
+    expect(await prisma.payment.count()).toBe(paymentsBefore + 1);
   });
 
   it("stores the validated COD member quote and charges its accepted price", async () => {
-    const membershipIdentityId = randomUUID();
     const member = await createCustomer(cashier, {
       phone: `96${digits}`,
       name: "COD Member",
       notes: "",
     });
-    await prisma.customer.update({
-      where: { id: member.id },
-      data: { membershipIdentityId },
-    });
-    restorePricingMock?.setMembershipProfile(membershipIdentityId, {
-      membershipNumber: 52,
-      membershipTier: "REGISTERED_MEMBER",
-      membershipStatus: "ACTIVE",
-    });
+    const membership = await enrollLiteMember(owner, { customerId: member.id, tier: "REGISTERED_MEMBER", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    await saveMemberPriceRule(owner, { productId, tier: "REGISTERED_MEMBER", channel: "COD", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
 
     const order = await createCustomerOrder(cashier, {
       customerId: member.id,
@@ -253,7 +221,7 @@ describe("Phase 6 COD safeguards", () => {
     expect(order.pricingQuoteId).toBeTruthy();
     expect(order.pricingQuoteSnapshot).toMatchObject({
       channel: "COD",
-      membershipNumber: 52,
+      membershipNumber: membership.membershipNumber,
       items: [{ appliedUnitPrice: "95.00", lineDiscount: "5.00" }],
     });
     expect(order.items[0].unitPrice.toFixed(2)).toBe("95.00");

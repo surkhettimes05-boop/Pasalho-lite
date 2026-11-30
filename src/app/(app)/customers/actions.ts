@@ -6,7 +6,7 @@ import { ZodError } from "zod";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import { BusinessError } from "@/lib/business-error";
 import { createCustomer } from "@/modules/customers/customer.service";
-import { linkCustomerMembershipIdentity } from "@/modules/pricing/pricing.service";
+import { changeLiteMemberStatus, enrollLiteMember } from "@/modules/membership/membership.service";
 
 function value(formData: FormData, key: string) {
   return String(formData.get(key) ?? "");
@@ -46,17 +46,20 @@ export async function createCustomerAction(formData: FormData) {
   redirect(`/customers/${customerId}?success=created`);
 }
 
-export async function linkCustomerMembershipIdentityAction(
+export async function enrollLiteMemberAction(
   formData: FormData,
 ) {
   const user = await requireCurrentUser();
   const customerId = value(formData, "customerId");
 
   try {
-    await linkCustomerMembershipIdentity(user, {
+    await enrollLiteMember(user, {
       customerId,
-      membershipIdentityId:
-        value(formData, "membershipIdentityId").trim() || null,
+      tier: value(formData, "tier"),
+      creatorCode: value(formData, "creatorCode").trim() || null,
+      phoneVerified: formData.get("phoneVerified") === "on",
+      verificationMethod: value(formData, "verificationMethod"),
+      verificationNote: value(formData, "verificationNote"),
     });
   } catch (error) {
     redirect(
@@ -66,5 +69,17 @@ export async function linkCustomerMembershipIdentityAction(
 
   revalidatePath("/customers");
   revalidatePath(`/customers/${customerId}`);
-  redirect(`/customers/${customerId}?success=membership-link-updated`);
+  redirect(`/customers/${customerId}?success=member-enrolled`);
+}
+
+export async function changeLiteMemberStatusAction(formData: FormData) {
+  const user = await requireCurrentUser();
+  const customerId = value(formData, "customerId");
+  try {
+    await changeLiteMemberStatus(user, { customerId, status: value(formData, "status"), reason: value(formData, "reason") });
+  } catch (error) {
+    redirect(`/customers/${encodeURIComponent(customerId)}?error=${encodeURIComponent(errorCode(error))}`);
+  }
+  revalidatePath(`/customers/${customerId}`);
+  redirect(`/customers/${customerId}?success=member-status-updated`);
 }

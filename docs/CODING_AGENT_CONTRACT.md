@@ -1,5 +1,8 @@
 # Pasalho Lite V1 — Coding Agent Contract
 
+Apply D-028 for current inventory work: one store, direct store receiving,
+legacy warehouse/transfer records preserved without new operational use.
+
 This file is mandatory reading for any coding agent before modifying the repository.
 
 The coding agent's job is to implement the approved product, not redesign it.
@@ -82,15 +85,15 @@ Next.js + TypeScript + Prisma + PostgreSQL
 
 as one modular monolith.
 
-Do not create another Pasalho Lite backend repository/service. The approved
-modern-trade pricing API is the only external service integration: use it
-server-to-server for membership verification and signed POS quotes. Never
-implement local membership eligibility, promotion calculation, or a local
-price fallback.
+Do not create another Pasalho Lite backend repository/service. D-027 makes
+Lite authoritative for membership, POS/COD member pricing, and creator
+commission. Keep these in the existing Next.js/Prisma/PostgreSQL application.
+The website may read creator commission totals but cannot price Lite sales or
+write Lite commission entries.
 
 Decision D-022 is a narrow exception for owner-approved offline cash sales
-from a stored Modern-trade regular price snapshot. It does not permit Lite
-catalog prices, local member pricing, or promotions.
+from an owner-approved Lite regular catalog snapshot. It does not permit
+member pricing or promotions offline.
 
 Server logic may be organized into modules/services, but deploy as one application.
 

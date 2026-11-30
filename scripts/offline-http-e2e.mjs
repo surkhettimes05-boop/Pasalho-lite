@@ -1,6 +1,5 @@
 import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -13,7 +12,6 @@ dotenv.config({ path: ".env.test", override: true, quiet: true });
 const source = new URL(process.env.DATABASE_URL || "");
 if (process.env.APP_ENV !== "test" || !["localhost", "127.0.0.1"].includes(source.hostname)) throw new Error("HTTP E2E requires local .env.test PostgreSQL.");
 const appPort = 3112;
-const pricingPort = 3113;
 const base = `http://127.0.0.1:${appPort}`;
 const sku = `HTTP-OFF-${randomBytes(4).toString("hex")}`;
 const productId = randomUUID();
@@ -23,7 +21,6 @@ let client;
 let admin;
 let temporaryDatabase;
 let app;
-let pricing;
 let sessionId;
 let desktopLedger;
 let desktopDir;
@@ -71,14 +68,11 @@ try {
   sessionId = randomUUID();
   await client.query('INSERT INTO "Session" ("id", "tokenHash", "userId", "expiresAt", "createdAt") VALUES ($1,$2,$3,now() + interval \'1 hour\',now())', [sessionId, tokenHash, owner.id]);
 
-  pricing = createServer((req, res) => {
-    if (!req.url?.startsWith("/api/internal/member-pricing/catalog") || req.headers.authorization !== `Bearer ${process.env.MODERN_PRICING_SERVICE_TOKEN}`) { res.writeHead(404); res.end(); return; }
-    const storeReference = new URL(req.url, `http://127.0.0.1:${pricingPort}`).searchParams.get("storeReference");
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ storeReference, currency: "NPR", products: [{ productReference: randomUUID(), sku, active: true, regularUnitPrice: "100.00", currency: "NPR", memberPricingEligible: true, ineligibilityReasons: [] }] }));
-  });
-  await new Promise((resolve) => pricing.listen(pricingPort, "127.0.0.1", resolve));
-  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(appPort)], { env: { ...process.env, MODERN_PRICING_API_URL: `http://127.0.0.1:${pricingPort}`, MODERN_PRICING_STORE_REFERENCE: "00000000-0000-4000-8000-000000000001", APP_URL: base }, stdio: ["ignore", "pipe", "pipe"] });
+  const appEnvironment = { ...process.env, APP_URL: base };
+  delete appEnvironment.MODERN_PRICING_API_URL;
+  delete appEnvironment.MODERN_PRICING_SERVICE_TOKEN;
+  delete appEnvironment.MODERN_PRICING_STORE_REFERENCE;
+  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(appPort)], { env: appEnvironment, stdio: ["ignore", "pipe", "pipe"] });
   let appLog = "";
   app.stdout.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-4000); });
   app.stderr.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-4000); });
@@ -96,12 +90,11 @@ try {
   await denied("/api/offline/provision","invalid","GET",undefined,401);
   await denied("/api/offline/provision",token,"DELETE",{terminalId},422,"https://untrusted.example");
   const candidates = await request("/api/offline/provision", token);
-  if (candidates.products.find((item) => item.productId === productId)?.priceCents !== 10000) throw new Error("Approved Modern catalog price missing.");
+  if (candidates.products.find((item) => item.productId === productId)?.priceCents !== 10000) throw new Error("Approved Lite catalog price missing.");
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const jwk = pair.publicKey.export({ format: "jwk" });
   const provisioned = await request("/api/offline/provision", token, { method: "POST", body: JSON.stringify({ terminalId, cashierEmail: owner.email, publicKey: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, productIds: [productId], approvedPrices: [{ productId, priceCents: 10000 }], taxInclusiveApproved: true }) });
   if (provisioned.snapshot.products[0].priceCents !== 10000) throw new Error("Snapshot price mismatch.");
-  await new Promise((resolve) => pricing.close(resolve)); pricing = undefined;
 
   desktopDir = mkdtempSync(join(tmpdir(), "pasalho-http-desktop-"));
   const ledgerPath = join(desktopDir, "ledger.sqlite");
@@ -157,7 +150,7 @@ try {
   if (Number(s.posted_sale) !== 1 || Number(s.posted_payment) !== 1 || Number(s.posted_movement) !== 1 || Number(s.refunded_sale) !== 0 || Number(s.refund_cash) !== 2 || refundedReplay.status !== "REFUNDED") throw new Error("Owner resolution duplicated or lost financial effects.");
   const postedRewards = await client.query('SELECT count(*) AS n FROM "CreatorAttributionOutbox" WHERE "saleId" IN ($1,$2)', [postCase.id, refundCase.id]);
   if (Number(postedRewards.rows[0].n) !== 0) throw new Error("Offline owner resolution must not create creator rewards.");
-  console.log("HTTP E2E PASS: authenticated sync/replay and owner post/refund resolution with pricing service offline.");
+  console.log("HTTP E2E PASS: authenticated sync/replay and owner post/refund resolution with no website pricing service.");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   throw error;
@@ -165,7 +158,6 @@ try {
   if (desktopLedger) desktopLedger.close();
   if (desktopDir) rmSync(desktopDir,{recursive:true,force:true});
   if (app) { app.kill(); await Promise.race([new Promise((resolve) => app.once("exit", resolve)), delay(5000)]); }
-  if (pricing) await new Promise((resolve) => pricing.close(resolve));
   if (sessionId && client) await client.query('DELETE FROM "Session" WHERE "id"=$1', [sessionId]);
   if (client) await client.end();
   if (admin) {

@@ -11,7 +11,7 @@ const base: NodeJS.ProcessEnv = {
 };
 
 describe("production environment validation", () => {
-  it("rejects production config without authoritative pricing", () => {
+  it("accepts production without a website pricing dependency", () => {
     const standalone = { ...base };
     delete standalone.MODERN_PRICING_API_URL;
     delete standalone.MODERN_PRICING_SERVICE_TOKEN;
@@ -21,7 +21,7 @@ describe("production environment validation", () => {
       APP_ENV: "production",
       APP_URL: "https://pasalho.example.com",
       AUTH_SECRET: "9Qf7kL2mN8rT4vX6zA1cD3eG5hJ7pS9uW2yB4nM6qR8tV1xZ",
-    })).toThrow(/pricing service configuration/);
+    })).not.toThrow();
   });
 
   it("rejects non-HTTPS production APP_URL", () => {
@@ -35,7 +35,7 @@ describe("production environment validation", () => {
     ).toThrow(/HTTPS/);
   });
 
-  it("rejects non-HTTPS production pricing service", () => {
+  it("does not use a configured legacy pricing URL", () => {
     expect(() =>
       parseEnv({
         ...base,
@@ -44,7 +44,7 @@ describe("production environment validation", () => {
         AUTH_SECRET: "9Qf7kL2mN8rT4vX6zA1cD3eG5hJ7pS9uW2yB4nM6qR8tV1xZ",
         MODERN_PRICING_API_URL: "http://pricing.internal",
       }),
-    ).toThrow(/HTTPS origin/);
+    ).not.toThrow();
   });
 
   it("rejects placeholder/weak production auth secret", () => {

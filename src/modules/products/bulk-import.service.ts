@@ -3,6 +3,7 @@ import { parse } from "csv-parse/sync";
 import { readSheet } from "read-excel-file/node";
 import {
   Prisma,
+  LocationType,
   Role,
 } from "@/generated/prisma/client";
 import { assertRole } from "@/lib/auth/authorization";
@@ -64,7 +65,6 @@ const REQUIRED_FIELDS: ProductField[] = [
   "unit",
   "costPrice",
   "sellingPrice",
-  "warehouseMinStock",
   "storeMinStock",
 ];
 
@@ -208,7 +208,7 @@ function rowFromCells(
     costPrice: cellText(rowCell(source, map, "costPrice")),
     sellingPrice: cellText(rowCell(source, map, "sellingPrice")),
     mrp: cellText(rowCell(source, map, "mrp")),
-    warehouseMinStock: cellText(rowCell(source, map, "warehouseMinStock")),
+    warehouseMinStock: cellText(rowCell(source, map, "warehouseMinStock")) || "0",
     storeMinStock: cellText(rowCell(source, map, "storeMinStock")),
     active: active.value,
   };
@@ -486,7 +486,7 @@ export async function commitBulkProductImport(
         }
 
         const locations = await tx.location.findMany({
-          where: { active: true },
+          where: { active: true, type: LocationType.STORE },
           select: { id: true },
         });
 

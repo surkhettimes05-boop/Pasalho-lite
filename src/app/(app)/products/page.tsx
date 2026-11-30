@@ -79,8 +79,7 @@ export default async function ProductsPage({
           <p className="eyebrow">Catalog</p>
           <h2>Products</h2>
           <p className="muted">
-            Maintain the SKU catalog. Stock is controlled separately through
-            ledger-backed inventory operations.
+            Add products once, then use Receive Stock when new units arrive.
           </p>
         </div>
         <span className="status-badge">{total} SKUs</span>
@@ -95,6 +94,9 @@ export default async function ProductsPage({
       {params.success ? (
         <p className="success-message" role="status">
           Product {params.success}.
+          {params.success === "created" ? (
+            <> To add physical stock, continue to <Link href="/receiving">Receive Stock</Link>.</>
+          ) : null}
         </p>
       ) : null}
 
@@ -107,6 +109,7 @@ export default async function ProductsPage({
         </div>
 
         <form action={createProductAction} className="form-grid">
+          <input type="hidden" name="warehouseMinStock" value="0" />
           <label>
             SKU
             <input name="sku" required placeholder="COKE-500" />
@@ -118,14 +121,6 @@ export default async function ProductsPage({
           <label className="span-2">
             Product name
             <input name="name" required placeholder="Coca-Cola 500 ml" />
-          </label>
-          <label>
-            Category
-            <input name="category" required placeholder="Beverages" />
-          </label>
-          <label>
-            Unit
-            <input name="unit" required placeholder="pcs" />
           </label>
           <label>
             Cost price (NPR)
@@ -146,27 +141,31 @@ export default async function ProductsPage({
             />
           </label>
           <label>
-            MRP (NPR)
-            <input name="mrp" inputMode="decimal" placeholder="Optional" />
+            Unit
+            <input name="unit" required defaultValue="pcs" />
           </label>
           <label>
-            Warehouse minimum
-            <input
-              name="warehouseMinStock"
-              inputMode="decimal"
-              required
-              defaultValue="0"
-            />
+            Category
+            <input name="category" required placeholder="Beverages" />
           </label>
-          <label>
-            Store minimum
-            <input
-              name="storeMinStock"
-              inputMode="decimal"
-              required
-              defaultValue="0"
-            />
-          </label>
+          <details className="span-2">
+            <summary>More product details</summary>
+            <div className="form-grid product-extra-fields">
+              <label>
+                MRP (NPR)
+                <input name="mrp" inputMode="decimal" placeholder="Optional" />
+              </label>
+              <label>
+                Store minimum
+                <input
+                  name="storeMinStock"
+                  inputMode="decimal"
+                  required
+                  defaultValue="0"
+                />
+              </label>
+            </div>
+          </details>
           <div className="form-actions span-2">
             <button className="primary-button" type="submit">
               Add product

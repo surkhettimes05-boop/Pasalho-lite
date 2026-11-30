@@ -5,8 +5,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 
-// D-026: isolated test pilot provisioning only. Production offline pricing
-// is fetched from Modern Trade in pricing.service.ts.
+// Lite regular prices are the D-027 source for owner-approved offline snapshots.
 export async function getLiteRegularPriceCatalog(actor: SessionUser) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
   const store = await prisma.location.findFirst({
@@ -30,7 +29,7 @@ export async function getLiteRegularPriceCatalog(actor: SessionUser) {
       regularUnitPrice: product.sellingPrice.toFixed(2),
       currency: "NPR",
       memberPricingEligible: false,
-      ineligibilityReasons: ["LITE_TEST_PILOT_PRICE_ONLY"],
+      ineligibilityReasons: ["OFFLINE_REGULAR_PRICE_ONLY"],
     })),
   };
 }

@@ -21,7 +21,10 @@ These files define the product. Do not redesign Pasalho Lite from assumptions.
 
 Pasalho Lite V1 is:
 
-**1 warehouse → 1 store → POS → customers/loyalty → WhatsApp/phone COD orders → returns → expenses → daily close.**
+**1 store → direct store receiving → POS → customers/loyalty → WhatsApp/phone COD orders → returns → expenses → daily close.**
+
+The warehouse and transfer records remain only to preserve historical data. New
+supplier receipts increase store stock directly. See D-028 in `docs/DECISIONS.md`.
 
 Architecture:
 
