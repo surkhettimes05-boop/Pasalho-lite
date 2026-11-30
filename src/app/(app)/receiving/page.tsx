@@ -13,7 +13,7 @@ import { getReceiptPage } from "@/modules/receiving/receipt.service";
 
 const errors: Record<string, string> = {
   SUPPLIER_NOT_FOUND: "Select an active supplier.",
-  WAREHOUSE_NOT_FOUND: "The central warehouse is unavailable.",
+  STORE_NOT_FOUND: "The store is unavailable.",
   PRODUCT_NOT_AVAILABLE:
     "Every receipt item must use an active catalog product.",
   IDEMPOTENCY_CONFLICT:
@@ -66,6 +66,7 @@ export default async function ReceivingPage({
         barcode: true,
         name: true,
         unit: true,
+        costPrice: true,
       },
     }),
     getReceiptPage(currentPage, 30),
@@ -78,7 +79,7 @@ export default async function ReceivingPage({
           <p className="eyebrow">Inventory</p>
           <h2>Receive stock</h2>
           <p className="muted">
-            Post physical supplier deliveries into the central warehouse. A
+            Post physical supplier deliveries directly into the store. A
             posted receipt is historical evidence and cannot be edited.
           </p>
         </div>
@@ -101,33 +102,38 @@ export default async function ReceivingPage({
         <div className="panel-heading">
           <div>
             <p className="eyebrow">Supplier</p>
-            <h3>Add supplier</h3>
+            <h3>{suppliers.length === 0 ? "Add a supplier" : "Suppliers"}</h3>
             <p className="muted">
-              V1 supplier records are intentionally minimal and exist only to
-              support receiving.
+              {suppliers.length === 0
+                ? "Add one supplier to start receiving stock."
+                : `${suppliers.length} supplier(s) available. Choose one in the receipt below.`}
             </p>
           </div>
         </div>
-
-        <form action={createSupplierAction} className="form-grid">
-          <label>
-            Supplier name
-            <input name="name" required placeholder="Supplier / distributor" />
-          </label>
-          <label>
-            Phone
-            <input name="phone" placeholder="Optional" />
-          </label>
-          <label className="span-2">
-            Notes
-            <input name="notes" placeholder="Optional" />
-          </label>
-          <div className="form-actions span-2">
-            <button className="secondary-light-button" type="submit">
-              Add supplier
-            </button>
-          </div>
-        </form>
+        <details open={suppliers.length === 0}>
+          <summary>
+            {suppliers.length === 0 ? "Supplier details" : "Add another supplier"}
+          </summary>
+          <form action={createSupplierAction} className="form-grid product-extra-fields">
+            <label>
+              Supplier name
+              <input name="name" required placeholder="Supplier / distributor" />
+            </label>
+            <label>
+              Phone
+              <input name="phone" placeholder="Optional" />
+            </label>
+            <label className="span-2">
+              Notes
+              <input name="notes" placeholder="Optional" />
+            </label>
+            <div className="form-actions span-2">
+              <button className="secondary-light-button" type="submit">
+                Add supplier
+              </button>
+            </div>
+          </form>
+        </details>
       </section>
 
       <section className="panel">
@@ -149,7 +155,10 @@ export default async function ReceivingPage({
         ) : (
           <ReceiveStockForm
             suppliers={suppliers}
-            products={products}
+            products={products.map((product) => ({
+              ...product,
+              costPrice: product.costPrice.toFixed(2),
+            }))}
             idempotencyKey={randomUUID()}
             action={postReceiptAction}
           />

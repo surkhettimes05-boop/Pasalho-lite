@@ -1,5 +1,9 @@
 # Pasalho Lite V1 — Acceptance Tests & Release Gate
 
+Current D-028 gate: posting a supplier receipt adds one immutable movement and
+the exact quantity to store stock; a retry adds nothing; POS can then sell that
+stock without a transfer. Historical warehouse/transfer tests below are legacy.
+
 ## 1. Rule
 
 A feature is not VERIFIED PASS because code exists. It passes only when an automated test, integration test, or documented manual release test proves the required behavior.
@@ -38,17 +42,17 @@ Given an inactive product
 When cashier attempts a new POS sale/order
 Then it cannot be added/finalized.
 
-## 3. Warehouse receiving
+## 3. Store receiving
 
 ### AT-REC-001 Post receipt
 
-Receive 100 units of SKU A into warehouse.
+Receive 100 units of SKU A directly into the store.
 
 Expected:
 
 - one posted receipt
 - one PURCHASE_RECEIPT movement +100
-- warehouse onHand +100
+- store onHand +100
 - ledger and projection agree
 
 ### AT-REC-002 Retry receipt
@@ -58,7 +62,7 @@ Replay the same receipt-post command.
 Expected:
 
 - no duplicate movement
-- warehouse remains 100
+- store remains 100
 - no duplicate posted receipt effect
 
 ## 4. Transfers
@@ -118,13 +122,13 @@ Expected:
 
 ### AT-POS-002 Server pricing
 
-Create a modern-trade member and product promotion. Change the POS customer,
+Enroll a Lite member and activate a SKU/tier/POS member price. Change the POS customer,
 cart, and quantity, then attempt to submit a browser-supplied price, discount,
 or membership tier.
 
 Expected: the production POS route automatically requests a fresh quote for
 each valid change, exposes no manual price/discount/tier control, and rejects
-tampered pricing fields at the server boundary. The modern-trade service creates
+tampered pricing fields at the server boundary. Lite creates
 and validates the signed quote; the sale uses its regular/applied prices,
 discount, promotion and membership snapshots, quote ID, currency, and
 pricing-rule version.
@@ -138,7 +142,7 @@ savings, promotion, and totals come from verified customer data and the latest
 quote. Print/open the actual production POS receipt.
 
 Expected: guests and ineligible members receive regular pricing; active members
-receive only Modern-issued pricing; customer/cart changes replace the quote;
+receive only Lite-issued pricing; customer/cart changes replace the quote;
 receipt snapshots retain the original membership/promotion and applied price.
 No cashier action can assign Founding 1,000 or alter a price/discount.
 
@@ -151,20 +155,76 @@ Expected: invalid, mismatched, expired, and replayed quotes are rejected; an
 idempotent retry for the same sale does not duplicate the sale or quote effect.
 An expired quote disables checkout in the POS and is rejected by the server.
 
-### AT-POS-007 Pricing service unavailable
+### AT-POS-007 Website unavailable
 
-Make the modern-trade pricing service unavailable during quote or validation.
+Make the Modern Trade website unavailable during quote and finalization.
 
-Expected: finalization fails explicitly; no local-price fallback, sale,
-payment, inventory movement, or loyalty effect is created.
+Expected: Lite still quotes and finalizes using its own catalog and member
+rules. One sale, payment, inventory effect, loyalty effect, and eligible creator
+commission are recorded, with no network call to the website.
 
-### AT-POS-008 SKU reconciliation
+This test applies to ordinary online POS. D-022 offline cash checkout uses a
+previously owner-approved Lite regular catalog snapshot and has its
+own acceptance criteria in `docs/OFFLINE_POS.md`.
 
-Compare Lite and modern-trade catalogs by exact SKU.
+### AT-POS-008 Member rule validation
 
-Expected: the Owner/Admin report lists missing SKUs, duplicate mappings,
-regular-price mismatches, inactive products, and products ineligible for
-member pricing. Names are never used as matching keys.
+Try an unknown/inactive SKU, member price above regular or below cost, wrong
+tier/channel, expired rule, and a changed catalog price after quoting.
+
+Expected: invalid rules are rejected; ineligible carts use regular price;
+stale quotes are rejected; historical receipts retain their original price.
+
+### AT-OFF-001 Authorized offline cash sale
+
+Provision a terminal online with an active cashier and an owner-selected SKU
+whitelist from Lite regular catalog prices. Disconnect internet and
+backend. Scan a whitelisted SKU, tender cash, and complete a whole-unit sale.
+Expected: encrypted signed sale is committed to persistent local storage,
+local stock decreases, and a provisional receipt can be printed. QR,
+customer/member, promotion, COD, refund and return operations are unavailable.
+
+### AT-OFF-002 Browser restart and repeated sales
+
+Complete several local sales, refresh and restart the browser while offline,
+unlock with the terminal passphrase, and inspect history. Expected: every sale
+and receipt remains, pending state resumes, and reprinting does not create a
+new transaction.
+
+### AT-OFF-003 Reconciliation and replay
+
+Reconnect, then retry each signed sale, including after an interrupted request
+and a database outage. Expected: one server Sale, Payment, POS_SALE movement per
+line, no anonymous loyalty effect, matching daily cash close, and exactly one
+business effect per transaction ID. No local `SYNCED` status before a matching
+committed server acknowledgment.
+
+### AT-OFF-004 Conflicts and policy changes
+
+Have two offline terminals sell the same last unit; also test an online order
+consuming stock, a price change, snapshot expiry, cashier permission change,
+device revocation, and a closed operating day. Expected: original approved
+regular price is retained, no negative server stock, and unresolved cash/stock
+effects are visible as `CONFLICT` or `REQUIRES_REVIEW` with audit evidence.
+
+### AT-OFF-005 Storage and hardware failure
+
+Deny persistent storage, exhaust quota, lose the device, and test the actual
+store scanner and printer. Expected: no local completion when storage cannot
+commit; device-loss recovery follows the runbook; unsupported printing is
+reported rather than claimed compatible.
+
+### AT-OFF-006 Owner conflict and cash settlement
+
+For a signed conflict or review receipt, verify the owner sees the original
+payload hash, receipt total, reason and items. Reject cashier resolution,
+altered amount, changed decision and duplicate effects. With counted and
+adjusted stock, post the original sale once with one cash payment and the
+required immutable inventory movements. For a physically refunded receipt,
+record equal cash-in and refund-out movements with witness evidence and no
+sale. Prevent close of the original operating day while a known receipt is
+unresolved. Retry the terminal acknowledgment and confirm `SYNCED` or
+`REFUNDED` without changing the original receipt.
 
 ### AT-POS-003 Insufficient stock
 
@@ -317,12 +377,25 @@ explicitly eligible for the COD channel.
 
 Expected:
 
-- the validated Modern-trade quote determines all line prices, discounts, and
+- the validated Lite quote determines all line prices, discounts, and
   the order total
 - the order stores an immutable quote snapshot and quote ID
 - the pending COD payment matches the quoted total plus delivery charge
-- a quote-service failure creates no order or payment and never falls back to
-  Lite catalog prices
+- website outage does not block order creation; invalid local quotes create no
+  order or payment
+
+### AT-MEMBER-CREATOR-001 Enrollment and commission
+
+Owner/Admin verifies and enrolls Sita with Hari's active creator code.
+Cashier enrollment, self-referral, and reassignment must be rejected. A paid
+POS sale with NPR 1,000 regular merchandise and NPR 100 member discount earns
+Hari NPR 9.00. Sale replay creates no second entry. COD earns only after
+DELIVERED and collected payment; delivery charge earns nothing. Partial/full
+returns create exact compensating entries, and replay creates none. A website
+outage has no effect on Lite's ledger. The website's authenticated creator
+dashboard reads Lite totals without awarding them again.
+Run `npm run test:e2e:member` on a Windows PC with Edge to exercise the Owner/Admin
+forms against a disposable local database. The command removes that database afterward.
 
 ## 8. Returns/refunds
 
@@ -499,3 +572,59 @@ During the first 30 days, track:
 - high-frequency manual workarounds
 
 Fix correctness issues before adding features.
+
+## 16. Local pilot launcher and database guard
+
+Run these checks against the isolated local pilot only:
+
+- Copy `.env.pilot.local.example` to ignored `.env.pilot.local` and supply the
+  existing local `AUTH_SECRET` without committing it.
+- Start the app with `scripts/start-pasalho-pilot.ps1`.
+- The preflight must report `127.0.0.1:55432/pasalho_pilot_acceptance`,
+  schema `public`, and PostgreSQL 18. It must connect in a read-only
+  transaction.
+- Verify the launcher rejects a non-loopback host, a different port or
+  database, an embedded password, a non-test `APP_ENV`, and an occupied web
+  port. Rejection must happen before Next.js starts.
+- Verify the launcher never runs migrations, seed commands, sales, returns,
+  cash movements, or daily-close commands.
+- With an authenticated local pilot session, request Dashboard, POS,
+  Inventory, Reports, Returns, and Daily Close. Each page must render without
+  the PostgreSQL concurrent-query deprecation warning.
+- Confirm the baseline remains three sale rows with NPR 142.50 gross, NPR
+  95.00 refunds, NPR 47.50 net, and the 2026-11-28 daily close is CLOSED with
+  NPR 47.50 expected, NPR 47.50 actual, and NPR 0.00 variance.
+- Run `npm run test:isolated` with `NODE_OPTIONS=--trace-deprecation`. Tests
+  must use an ephemeral database and leave the pilot database unchanged.
+
+The development Prisma client currently enables the Preview
+`relationJoins` feature. Record its version and assess the stable replacement
+described in D-025 before production release. A successful local pilot test is
+not approval to merge or deploy.
+
+## 17. Windows desktop pilot certification
+
+- Generate the localhost certificate with `scripts/setup-pilot-https.ps1`.
+  Import only its recorded public root certificate into the current Windows
+  user's Trusted Root Certification Authorities. Never bypass a TLS error.
+- Start the backend with `scripts/start-pasalho-pilot.ps1`; verify the browser
+  trusts `https://localhost:3000` and `/api/ready` reports database, store,
+  warehouse, and owner readiness. The database target remains the isolated
+  `pasalho_pilot_acceptance` on port 55432 with `APP_ENV=test`.
+- Launch the portable POS with `scripts/start-pasalho-desktop-pilot.ps1`.
+  Verify its displayed build SHA matches `resources/build-info.json` and its
+  backend is pinned to `https://localhost:3000`. Its pilot profile must be
+  separate from the general Electron profile.
+- Sign in as the authorized Owner/Admin. Load the Lite-owned catalogue, verify
+  the exact displayed product prices, assign the approved cashier, and
+  explicitly approve the snapshot. Do not invent or substitute prices.
+- For transaction regression, use a disposable isolated database. Disconnect
+  the backend, commit a cash sale to the local SQLite ledger, restart the app,
+  verify the same receipt and transaction UUID, reconnect, sync twice, and
+  verify one server sale, one cash payment, one stock movement, no duplicate,
+  and correct cash totals.
+- Recheck the preserved acceptance database's baseline sales, refunds, and
+  CLOSED daily close after testing. No test transaction may be synchronized
+  into that database.
+- Preserve installer and portable build artifacts and verify their embedded
+  source commit before manual store testing.

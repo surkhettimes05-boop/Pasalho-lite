@@ -1,18 +1,18 @@
 import "server-only";
 import { Prisma, Role } from "@/generated/prisma/client";
-import { env } from "@/lib/env";
 import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
-import {
-  MemberPricingClient,
-  PricingServiceClientError,
-} from "@/modules/pricing/pricing.client";
+import { PricingServiceClientError } from "@/modules/pricing/pricing.client";
+import { LocalPricingClient } from "@/modules/pricing/local-pricing.client";
 import type {
   PricingCatalog,
   PricingQuotePayload,
 } from "@/modules/pricing/pricing.schemas";
+import {
+  getLiteRegularPriceCatalog,
+} from "@/modules/pricing/lite-pricing.service";
 import { z } from "zod";
 
 const posPricingFields = z.object({
@@ -63,39 +63,19 @@ const validatePricingInputSchema = posPricingFields
   .superRefine(validateUniqueProducts);
 
 function getClient() {
-  if (
-    !env.MODERN_PRICING_API_URL ||
-    !env.MODERN_PRICING_SERVICE_TOKEN ||
-    !env.MODERN_PRICING_STORE_REFERENCE
-  ) {
-    throw new BusinessError(
-      "PRICING_SERVICE_NOT_CONFIGURED",
-      "The authoritative pricing service is not configured.",
-    );
-  }
-  try {
-    return new MemberPricingClient({
-      apiUrl: env.MODERN_PRICING_API_URL,
-      serviceToken: env.MODERN_PRICING_SERVICE_TOKEN,
-      production: env.APP_ENV === "production",
-    });
-  } catch (error) {
-    if (error instanceof PricingServiceClientError) {
-      throw new BusinessError(error.code, error.message);
-    }
-    throw error;
-  }
+  return new LocalPricingClient();
 }
 
-function storeReference() {
-  const reference = env.MODERN_PRICING_STORE_REFERENCE;
-  if (!reference) {
-    throw new BusinessError(
-      "PRICING_SERVICE_NOT_CONFIGURED",
-      "The authoritative store reference is not configured.",
-    );
-  }
-  return reference;
+async function storeReference() {
+  const store = await prisma.location.findFirst({ where: { code: "STORE_MAIN", type: "STORE", active: true }, select: { id: true } });
+  if (!store) throw new BusinessError("STORE_NOT_FOUND", "The V1 store is unavailable.");
+  return store.id;
+}
+
+// D-027 makes Lite's catalog authoritative for online and offline regular prices.
+export async function getOfflineRegularPriceCatalog(actor: SessionUser) {
+  assertRole(actor.role, [Role.OWNER_ADMIN]);
+  return getLiteRegularPriceCatalog(actor);
 }
 
 function modernPhoneReference(phoneNormalized: string) {
@@ -178,9 +158,9 @@ async function loadPosPricingContext(
     };
   });
 
-  const customerReference = customer?.membershipIdentityId ?? null;
+  const customerReference = customer?.id ?? null;
   return {
-    storeReference: storeReference(),
+    storeReference: store.id,
     customerReference,
     customerPhoneReference:
       customerReference && customer
@@ -229,9 +209,8 @@ export async function quotePosPricing(actor: SessionUser, rawInput: unknown) {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = posPricingInputSchema.parse(rawInput);
   const context = await loadPosPricingContext(parsed);
-  const client = getClient();
   const issued = await callPricingService(() =>
-    client.createQuote({
+    getClient().createQuote({
       channel: "POS",
       storeReference: context.storeReference,
       customerReference: context.customerReference,
@@ -250,9 +229,8 @@ export async function validatePosPricingQuote(
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = validatePricingInputSchema.parse(rawInput);
   const context = await loadPosPricingContext(parsed);
-  const client = getClient();
   const quote = await callPricingService(() =>
-    client.validateQuote({
+    getClient().validateQuote({
       channel: "POS",
       storeReference: context.storeReference,
       customerReference: context.customerReference,
@@ -311,7 +289,7 @@ export async function getPosMembershipSnapshot(
     select: {
       id: true,
       phoneNormalized: true,
-      membershipIdentityId: true,
+      membershipNumber: true,
       active: true,
     },
   });
@@ -321,8 +299,7 @@ export async function getPosMembershipSnapshot(
       "Selected customer is unavailable.",
     );
   }
-  const membershipIdentityId = customer.membershipIdentityId;
-  if (!membershipIdentityId) {
+    if (!customer.membershipNumber) {
     return {
       membershipNumber: null,
       membershipTier: null,
@@ -330,14 +307,15 @@ export async function getPosMembershipSnapshot(
     };
   }
 
+  const reference = await storeReference();
   const verified = await callPricingService(() =>
     getClient().verifyCustomer({
-      customerReference: membershipIdentityId,
+      customerReference: customer.id,
       customerPhoneReference: modernPhoneReference(customer.phoneNormalized),
-      storeReference: storeReference(),
+      storeReference: reference,
     }),
   );
-  if (verified.customerReference !== membershipIdentityId) {
+  if (verified.customerReference !== customer.id) {
     throw new BusinessError(
       "MEMBERSHIP_IDENTITY_MISMATCH",
       "The pricing service verified a different customer identity.",
@@ -355,109 +333,8 @@ export async function linkCustomerMembershipIdentity(
   input: { customerId: string; membershipIdentityId: string | null },
 ) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
-  const parsed = z
-    .object({
-      customerId: z.string().uuid(),
-      membershipIdentityId: z.string().uuid().nullable(),
-    })
-    .strict()
-    .parse(input);
-  const customer = await prisma.customer.findUnique({
-    where: { id: parsed.customerId },
-    select: {
-      id: true,
-      phoneNormalized: true,
-      active: true,
-      membershipIdentityId: true,
-    },
-  });
-  if (!customer || !customer.active) {
-    throw new BusinessError(
-      "CUSTOMER_NOT_AVAILABLE",
-      "Selected customer is unavailable.",
-    );
-  }
-
-  let membership = null;
-  const membershipIdentityId = parsed.membershipIdentityId;
-  if (membershipIdentityId) {
-    const verified = await callPricingService(() =>
-      getClient().verifyCustomer({
-        customerReference: membershipIdentityId,
-        customerPhoneReference: modernPhoneReference(customer.phoneNormalized),
-        storeReference: storeReference(),
-      }),
-    );
-    if (verified.customerReference !== membershipIdentityId) {
-      throw new BusinessError(
-        "MEMBERSHIP_IDENTITY_MISMATCH",
-        "The pricing service verified a different customer identity.",
-      );
-    }
-    membership = {
-      tier: verified.membershipTier,
-      status: verified.membershipStatus,
-    };
-  }
-
-  try {
-    return await prisma.$transaction(async (tx) => {
-      const current = await tx.customer.findUnique({
-        where: { id: customer.id },
-        select: {
-          id: true,
-          phoneNormalized: true,
-          active: true,
-          membershipIdentityId: true,
-        },
-      });
-      if (
-        !current ||
-        !current.active ||
-        current.phoneNormalized !== customer.phoneNormalized
-      ) {
-        throw new BusinessError(
-          "CUSTOMER_NOT_AVAILABLE",
-          "Customer details changed while the membership link was verified.",
-        );
-      }
-
-      const updated = await tx.customer.update({
-        where: { id: current.id },
-        data: { membershipIdentityId: parsed.membershipIdentityId },
-      });
-      await tx.auditLog.create({
-        data: {
-          actorUserId: actor.id,
-          action: parsed.membershipIdentityId
-            ? "CUSTOMER_MEMBERSHIP_LINKED"
-            : "CUSTOMER_MEMBERSHIP_UNLINKED",
-          entityType: "Customer",
-          entityId: customer.id,
-          beforeData: {
-            membershipIdentityId: current.membershipIdentityId,
-          },
-          afterData: {
-            membershipIdentityId: updated.membershipIdentityId,
-            membershipTier: membership?.tier ?? null,
-            membershipStatus: membership?.status ?? null,
-          },
-        },
-      });
-      return updated;
-    });
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
-      throw new BusinessError(
-        "MEMBERSHIP_IDENTITY_ALREADY_LINKED",
-        "That modern-trade customer is already linked to another Lite customer.",
-      );
-    }
-    throw error;
-  }
+  void input;
+  throw new BusinessError("LEGACY_LINK_DISABLED", "Enroll a Lite membership instead.");
 }
 
 export type SkuReconciliationReport = {
@@ -612,7 +489,7 @@ export function reconcilePricingCatalog(
 
 export async function getSkuReconciliationReport(actor: SessionUser) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
-  const modernStoreReference = storeReference();
+  const modernStoreReference = await storeReference();
   const [liteProducts, modernCatalog] = await Promise.all([
     prisma.product.findMany({
       select: {

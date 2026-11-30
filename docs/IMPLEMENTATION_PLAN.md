@@ -1,5 +1,8 @@
 # Pasalho Lite V1 — Implementation Plan
 
+D-028 makes direct store receiving the active inventory path. Warehouse and
+transfer implementation tasks below are retained as legacy history.
+
 ## Principle
 
 Build vertical operating flows, not isolated screens.
@@ -88,11 +91,13 @@ Exit gate:
 
 ### Approved authoritative-pricing prerequisite
 
-Before the Phase 4 exit gate can pass, POS must use the modern-trade signed
-pricing API. Lite must not calculate member prices locally. Quote creation,
-validation, expiry, cart/customer/channel binding, replay prevention, SKU
-reconciliation, and historical price/promotion/membership snapshots are part
-of this gate. A pricing-service failure blocks finalization.
+Under D-027, POS uses Lite-owned signed quotes and local membership/member
+price rules. Quote creation, validation, expiry, cart/customer/channel binding,
+replay prevention, and historical price/promotion/membership snapshots remain
+part of this gate. Website availability cannot block finalization.
+
+D-022 adds the separately approved offline cash workflow specified in
+`docs/OFFLINE_POS.md`. The ordinary online POS gate remains unchanged.
 
 Build:
 
@@ -101,7 +106,7 @@ Build:
 - Payment
 - POS cart
 - barcode/search
-- authoritative modern-trade quote request and validation (no local member-price calculation)
+- Lite-owned quote request and validation from catalog and member-price rules
 - stock validation
 - cash + QR/non-cash
 - receipt

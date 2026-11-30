@@ -1,5 +1,9 @@
 # Pasalho Lite V1 — Product Requirements Document
 
+Current stock operation: one store with supplier receipts posted directly to
+store stock under D-028. Warehouse and transfer requirements below are legacy
+references until a future explicit decision reactivates them.
+
 ## 1. Document purpose
 
 This document defines the complete V1 product requirements for Pasalho Lite.
@@ -64,18 +68,16 @@ Do not introduce:
 - microservices
 - Redis unless a proven launch-blocking need appears
 - event buses
-- a separate commerce backend for Pasalho Lite (the approved modern-trade
-  service remains authoritative for membership and pricing only)
+- a separate commerce backend for Pasalho Lite
 - a separate loyalty backend
 - a customer mobile app
 - a separate customer website checkout engine
-- scheduled or hidden cross-system synchronization (Lite makes explicit
-  authenticated server-to-server pricing/identity requests only)
+- scheduled or hidden cross-system synchronization of business state
 - external workflow engines
 
-Membership identity, membership status/tier, promotions, and member-price
-calculation are authoritative in the already-existing modern-trade system and
-are accessed only through the approved server-to-server API.
+Lite owns its membership identity, status/tier, POS/COD member prices, and
+creator commission ledger under D-027. The Modern Trade creator dashboard may
+read Lite commission totals through an authenticated read-only API.
 
 ## 5. Users
 

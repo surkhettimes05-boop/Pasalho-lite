@@ -23,18 +23,18 @@ const errors: Record<string, string> = {
   INVALID_POS_INPUT: "Check the POS cart and payment method.",
   UNAUTHORIZED_ACTION: "Your role cannot finalize POS sales.",
   POS_OPERATION_FAILED: "The POS sale could not be completed.",
-  PRICING_SERVICE_UNAVAILABLE: "The authoritative pricing service is unavailable. No sale was finalized.",
-  PRICING_SERVICE_NOT_CONFIGURED: "The authoritative pricing service is not configured.",
+  PRICING_SERVICE_UNAVAILABLE: "Lite could not calculate the price. No sale was finalized.",
+  PRICING_SERVICE_NOT_CONFIGURED: "Lite pricing is not configured.",
   QUOTE_EXPIRED: "The price quote expired. Request a new quote.",
   QUOTE_MISMATCH: "The price quote no longer matches this cart or customer.",
   QUOTE_REPLAY: "This price quote is already bound to another sale.",
   QUOTE_NOT_FOUND: "The pricing quote is not recognized. Request a new quote.",
   QUOTE_SIGNATURE_INVALID: "The pricing quote signature is invalid. Request a new quote.",
   CUSTOMER_MISMATCH: "The customer membership changed or no longer matches this quote.",
-  DUPLICATE_SKU: "A SKU maps to multiple modern-trade products. Resolve reconciliation first.",
-  SKU_NOT_FOUND: "A cart SKU is not available in the modern-trade catalog.",
-  SKU_MISMATCH: "The modern-trade catalog returned a different SKU mapping.",
-  PRICING_SERVICE_AUTH_FAILED: "The pricing service rejected its service credentials.",
+  DUPLICATE_SKU: "A cart SKU is duplicated in the Lite catalog.",
+  SKU_NOT_FOUND: "A cart SKU is not available in the Lite catalog.",
+  SKU_MISMATCH: "The Lite catalog returned a different SKU mapping.",
+  PRICING_SERVICE_AUTH_FAILED: "Lite pricing could not authorize the request.",
 };
 
 export const dynamic = "force-dynamic";
@@ -44,7 +44,7 @@ export default async function PosPage({
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
+  const actor = await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const params = await searchParams;
   const [products, recent] = await Promise.all([
     getPosCatalog(),
@@ -63,6 +63,10 @@ export default async function PosPage({
           </p>
         </div>
         <span className="status-badge">{products.length} sellable SKUs</span>
+        <Link className="secondary-light-button" href="/offline-pos.html">
+          Offline cash terminal
+        </Link>
+        {actor.role === Role.OWNER_ADMIN ? <Link className="secondary-light-button" href="/offline-reviews.html">Offline cash reviews</Link> : null}
       </header>
 
       {params.error ? (

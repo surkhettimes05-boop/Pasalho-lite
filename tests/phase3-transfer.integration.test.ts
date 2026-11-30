@@ -9,10 +9,8 @@ import { AuthorizationError } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
-import { reconcileInventoryBalance } from "@/modules/inventory/inventory.service";
+import { adjustInventory, reconcileInventoryBalance } from "@/modules/inventory/inventory.service";
 import { createProduct } from "@/modules/products/product.service";
-import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
-import { createSupplier } from "@/modules/receiving/supplier.service";
 import {
   cancelTransfer,
   createTransfer,
@@ -28,7 +26,6 @@ let owner: SessionUser;
 let warehouseActor: SessionUser;
 let cashier: SessionUser;
 let productId: string;
-let supplierId: string;
 let warehouseId: string;
 let storeId: string;
 let primaryTransferId: string;
@@ -82,26 +79,13 @@ beforeAll(async () => {
 
   productId = product.id;
 
-  const supplier = await createSupplier(owner, {
-    name: `Phase 3 Supplier ${suffix}`,
-    phone: "",
-    notes: "Transfer integration setup",
-  });
-
-  supplierId = supplier.id;
-
-  await postPurchaseReceipt(warehouseActor, {
-    supplierId,
-    supplierReference: `PHASE3-OPENING-${suffix}`,
-    notes: "Opening transfer test stock",
+  await adjustInventory(owner, {
+    productId,
+    locationId: warehouseId,
+    direction: "IN",
+    quantity: "100",
+    reason: "Legacy warehouse transfer test fixture",
     idempotencyKey: `phase3-opening-${suffix}`,
-    items: [
-      {
-        productId,
-        quantity: "100",
-        unitCost: "50.00",
-      },
-    ],
   });
 });
 

@@ -52,10 +52,7 @@ export default async function InventoryPage({
   const params = await searchParams;
   const q = params.q?.trim() ?? "";
   const page = pageNumber(params.page);
-  const locationTypes =
-    user.role === Role.CASHIER_STORE
-      ? [LocationType.STORE]
-      : [LocationType.WAREHOUSE, LocationType.STORE];
+  const locationTypes = [LocationType.STORE];
 
   const [inventoryPage, movements, products, locations] = await Promise.all([
     getInventoryRows({
@@ -71,7 +68,7 @@ export default async function InventoryPage({
       select: { id: true, sku: true, name: true },
     }),
     prisma.location.findMany({
-      where: { active: true },
+      where: { active: true, type: LocationType.STORE },
       orderBy: [{ type: "asc" }, { name: "asc" }],
       select: { id: true, code: true, name: true, type: true },
     }),
@@ -117,7 +114,7 @@ export default async function InventoryPage({
               <h3>Stock adjustment</h3>
               <p className="muted">
                 Use only to correct a real physical mismatch. Receiving,
-                transfers, sales and returns get their own flows.
+                sales and returns get their own flows.
               </p>
             </div>
           </div>
@@ -198,7 +195,7 @@ export default async function InventoryPage({
         <div className="panel-heading">
           <div>
             <p className="eyebrow">Balances</p>
-            <h3>Current stock by location</h3>
+            <h3>Current store stock</h3>
           </div>
         </div>
 

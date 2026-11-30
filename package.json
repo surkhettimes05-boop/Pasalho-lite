@@ -13,6 +13,12 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:isolated": "node scripts/test-isolated.mjs",
+    "test:restore:isolated": "node scripts/test-isolated.mjs --restore",
+    "test:catalog-capacity": "node scripts/test-isolated.mjs --capacity",
+    "test:e2e:offline": "playwright test e2e/offline-pos.spec.ts",
+    "test:e2e:offline-http": "node scripts/offline-http-e2e.mjs",
+    "test:e2e:member": "node --conditions=react-server --import tsx scripts/member-browser-e2e.mjs",
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
@@ -22,7 +28,7 @@
     "db:backup": "bash scripts/db-backup.sh",
     "db:restore": "bash scripts/db-restore.sh",
     "db:verify-restore": "tsx scripts/verify-restore.ts",
-    "release:e2e": "node --conditions=react-server --import tsx scripts/canonical-e2e.ts",
+    "release:e2e": "node scripts/test-isolated.mjs --canonical",
     "admin:bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
     "admin:reset-production-owner": "tsx scripts/reset-production-owner-password.ts"
   },
@@ -40,6 +46,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "22.18.0",
     "@types/pg": "8.15.5",
     "@types/react": "19.2.0",
@@ -50,11 +57,12 @@
     "prisma": "7.10.0",
     "tsx": "4.20.6",
     "typescript": "5.9.3",
-    "vitest": "5.0.3",
-    "vite": "7.1.5"
+    "vite": "7.3.8",
+    "vitest": "5.0.3"
   },
   "overrides": {
     "deepmerge-ts": "8.0.0",
+    "effect": "3.22.1",
     "mysql2": "3.23.1"
   },
   "packageManager": "npm@10.9.2"

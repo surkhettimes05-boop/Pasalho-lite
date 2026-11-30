@@ -21,7 +21,10 @@ These files define the product. Do not redesign Pasalho Lite from assumptions.
 
 Pasalho Lite V1 is:
 
-**1 warehouse → 1 store → POS → customers/loyalty → WhatsApp/phone COD orders → returns → expenses → daily close.**
+**1 store → direct store receiving → POS → customers/loyalty → WhatsApp/phone COD orders → returns → expenses → daily close.**
+
+The warehouse and transfer records remain only to preserve historical data. New
+supplier receipts increase store stock directly. See D-028 in `docs/DECISIONS.md`.
 
 Architecture:
 
@@ -130,7 +133,7 @@ When reporting work, distinguish:
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 

@@ -3,6 +3,7 @@ generator client {
   runtime  = "nodejs"
   output   = "../src/generated/prisma"
   importFileExtension = "ts"
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
@@ -173,6 +174,9 @@ model User {
   dailyClosesReopened  DailyClose[] @relation("DailyCloseReopenedBy")
   auditLogs           AuditLog[]
   productImportBatches ProductImportBatch[]
+  offlineTerminalsApproved OfflineTerminal[] @relation("OfflineTerminalApprovedBy")
+  offlineTerminalsAssigned OfflineTerminal[] @relation("OfflineTerminalCashier")
+  offlineResolutions OfflineResolution[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
@@ -206,6 +210,7 @@ model Location {
   reservations       InventoryReservation[]
   cashMovements      CashMovement[]
   dailyCloses        DailyClose[]
+  offlineTerminals   OfflineTerminal[]
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
 
@@ -232,6 +237,7 @@ model Product {
   saleItems            SaleItem[]
   customerOrderItems   CustomerOrderItem[]
   reservations         InventoryReservation[]
+  memberPrices         MemberPriceRule[]
   returnItems          ReturnItem[]
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
@@ -373,6 +379,17 @@ model Customer {
   id               String               @id @default(uuid())
   phoneNormalized  String               @unique
   membershipIdentityId String?           @unique
+  membershipNumber Int?                  @unique
+  membershipTier   String?
+  membershipStatus String?
+  membershipEnrolledAt DateTime?
+  phoneVerifiedAt DateTime?
+  phoneVerificationMethod String?
+  phoneVerificationNote String?
+  phoneVerifiedByUserId String?
+  creatorId        String?
+  creator          Creator?              @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  creatorCommissions CreatorCommissionEntry[]
   phoneDisplay     String
   name             String?
   notes            String?
@@ -386,6 +403,70 @@ model Customer {
 
   @@index([name])
   @@index([active])
+  @@index([creatorId])
+}
+
+model Creator {
+  id          String @id @default(uuid())
+  code        String @unique
+  name        String
+  phone       String? @unique
+  status      String @default("ACTIVE")
+  customers   Customer[]
+  commissions CreatorCommissionEntry[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model MemberPriceRule {
+  id          String @id @default(uuid())
+  productId   String
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  tier        String
+  channel     String
+  memberPrice Decimal @db.Decimal(12, 2)
+  startsAt    DateTime
+  endsAt      DateTime
+  active      Boolean @default(false)
+  version     Int @default(1)
+  createdByUserId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([productId, tier, channel])
+  @@index([active, startsAt, endsAt])
+}
+
+model LocalPricingQuote {
+  id            String @id
+  payload       Json @db.JsonB
+  saleReference String? @unique
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model CreatorCommissionEntry {
+  id             String @id @default(uuid())
+  creatorId      String
+  creator        Creator @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  customerId     String
+  customer       Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  eventType      String
+  sourceType     String
+  sourceId       String
+  originSourceId String?
+  eligibleSpend  Decimal @db.Decimal(14, 2)
+  ratePercent    Decimal @db.Decimal(5, 2)
+  amount         Decimal @db.Decimal(14, 2)
+  availableAt    DateTime
+  idempotencyKey String @unique
+  createdAt      DateTime @default(now())
+
+  @@index([creatorId, createdAt])
+  @@index([sourceType, sourceId])
+  @@index([originSourceId])
 }
 
 model LoyaltyAccount {
@@ -440,12 +521,77 @@ model Sale {
   customer          Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
   finalizedBy       User          @relation("SaleFinalizedBy", fields: [finalizedByUserId], references: [id], onDelete: Restrict)
   items             SaleItem[]
+  offlineSubmission OfflineSubmission?
+  offlineResolution OfflineResolution?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
   @@index([storeLocationId, finalizedAt])
   @@index([finalizedByUserId, finalizedAt])
   @@index([customerId, finalizedAt])
+}
+
+model OfflineTerminal {
+  id              String   @id @default(uuid())
+  storeLocationId String
+  cashierUserId   String
+  approvedByUserId String
+  publicKey       Json     @db.JsonB
+  revokedAt       DateTime?
+  createdAt       DateTime @default(now())
+  storeLocation   Location @relation(fields: [storeLocationId], references: [id], onDelete: Restrict)
+  cashier         User     @relation("OfflineTerminalCashier", fields: [cashierUserId], references: [id], onDelete: Restrict)
+  approvedBy      User     @relation("OfflineTerminalApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  snapshots       OfflineSnapshot[]
+  submissions     OfflineSubmission[]
+
+  @@index([cashierUserId, revokedAt])
+}
+
+model OfflineSnapshot {
+  id          String   @id @default(uuid())
+  terminalId  String
+  payload     Json     @db.JsonB
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  terminal    OfflineTerminal @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  submissions OfflineSubmission[]
+
+  @@index([terminalId, createdAt])
+}
+
+model OfflineSubmission {
+  transactionId String @id @db.Uuid
+  terminalId    String
+  snapshotId    String
+  payload       Json   @db.JsonB
+  payloadHash   String
+  status        String
+  reason        String?
+  saleId        String? @unique
+  createdAt     DateTime @default(now())
+  terminal      OfflineTerminal @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  snapshot      OfflineSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+  sale          Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  resolution    OfflineResolution?
+
+  @@index([status, createdAt])
+}
+
+model OfflineResolution {
+  id            String @id @default(uuid())
+  transactionId String @unique @db.Uuid
+  action        String
+  cashAmount    Decimal @db.Decimal(14, 2)
+  evidence      String
+  saleId        String? @unique
+  resolvedByUserId String
+  resolvedAt    DateTime @default(now())
+  submission    OfflineSubmission @relation(fields: [transactionId], references: [transactionId], onDelete: Restrict)
+  sale          Sale? @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  resolvedBy    User @relation(fields: [resolvedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([action, resolvedAt])
 }
 
 model SaleItem {

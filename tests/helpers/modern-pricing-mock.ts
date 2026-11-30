@@ -22,6 +22,7 @@ export type ModernPricingMockCleanup = (() => void) & {
     customerReference: string,
     profile: ModernPricingMembershipProfile,
   ) => void;
+  expireQuote: (signedQuoteToken: string) => void;
 };
 
 function response(body: unknown, status = 200) {
@@ -65,12 +66,34 @@ export function installModernPricingMock() {
       });
     }
 
+    if (url.pathname.endsWith("/catalog")) {
+      const products = await prisma.product.findMany({
+        select: { sku: true, active: true, sellingPrice: true },
+      });
+      return response({
+        storeReference: url.searchParams.get("storeReference"),
+        currency: "NPR",
+        products: products.map((product) => ({
+          productReference: randomUUID(),
+          sku: product.sku,
+          active: product.active,
+          regularUnitPrice: product.sellingPrice.toFixed(2),
+          currency: "NPR",
+          memberPricingEligible: true,
+          ineligibilityReasons: [],
+        })),
+      });
+    }
+
     if (url.pathname.endsWith("/quotes/validate")) {
       const request = JSON.parse(String(init?.body)) as QuoteRequest;
       const token = request.signedQuoteToken ?? "";
       const quote = quotes.get(token);
       if (!quote || !request.saleReference) {
         return response({ code: "QUOTE_SIGNATURE_INVALID" }, 409);
+      }
+      if (new Date(String(quote.expiresAt)).getTime() <= Date.now()) {
+        return response({ code: "QUOTE_EXPIRED" }, 409);
       }
       const existingSale = claimedSaleByToken.get(token);
       if (existingSale && existingSale !== request.saleReference) {
@@ -201,6 +224,10 @@ export function installModernPricingMock() {
   }) as ModernPricingMockCleanup;
   cleanup.setMembershipProfile = (customerReference, profile) => {
     membershipProfiles.set(customerReference, profile);
+  };
+  cleanup.expireQuote = (signedQuoteToken) => {
+    const quote = quotes.get(signedQuoteToken);
+    if (quote) quote.expiresAt = new Date(Date.now() - 1_000).toISOString();
   };
   return cleanup;
 }

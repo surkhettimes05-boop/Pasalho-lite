@@ -6,13 +6,16 @@ A coding agent must treat the behavior, limits, state transitions, and non-goals
 
 The goal is to eliminate ambiguity during implementation.
 
+Current operation is store only under D-028. Supplier receipts add stock
+directly to the store; warehouse and transfer sections below describe legacy
+records and are inactive for new operations.
+
 ---
 
 # 1. Global Product Limits
 
 Pasalho Lite V1 supports exactly:
 
-- 1 warehouse
 - 1 physical store
 - 1 POS operation
 - manual WhatsApp/phone order capture
@@ -67,10 +70,8 @@ Give Owner/Admin a reliable operational summary of the current business.
 - today's expenses
 - expected cash
 - most recent cash variance
-- warehouse inventory value
 - store inventory value
 - low-stock products
-- open transfers
 - open COD orders
 
 ## Limits
@@ -133,15 +134,14 @@ Maintain the master SKU catalog used by warehouse, store, POS, and COD orders.
 
 - Do not support product variants unless represented as separate SKUs.
 - Do not support bundles/kits in V1.
-- Do not calculate dynamic/member prices in Lite.
-- Do not store membership tier/status as local authority.
-- POS prices and membership eligibility come from authenticated modern-trade
-  quotes; failure to obtain or validate a quote blocks finalization.
-- Do not support scheduled price changes.
+- Lite owns membership tier/status and POS/COD member prices under D-027.
+- Only Owner/Admin enrolls members and configures SKU/tier/channel member prices.
+- A missing or invalid local quote blocks finalization.
+- Do not support scheduled regular catalog price changes; member rules use effective dates under D-027.
 - Do not modify historical transaction line prices after a product price change.
 
-The Lite product selling price remains an operational/catalog value and is not
-used to calculate a membership price or override a modern-trade quote.
+The Lite product selling price is the authoritative regular price. A valid
+local member rule may lower it for an eligible customer and channel.
 
 ## Inactive products
 
@@ -183,11 +183,11 @@ Supplier functionality exists only to support receiving records in V1.
 
 ---
 
-# 5. Warehouse Receiving
+# 5. Store Receiving
 
 ## Purpose
 
-Record physical goods received into the warehouse.
+Record physical goods received directly into the store.
 
 ## Input
 
@@ -207,7 +207,7 @@ Posting a receipt must atomically:
 2. create PurchaseReceipt
 3. create PurchaseReceiptItems
 4. create PURCHASE_RECEIPT InventoryMovements
-5. increase warehouse StockBalance.onHand
+5. increase store StockBalance.onHand
 6. record actor
 7. mark receipt POSTED
 
@@ -217,7 +217,7 @@ Posting a receipt must atomically:
 - Posted receipt cannot be casually edited.
 - Posted receipt cannot be deleted.
 - Retry must not add stock twice.
-- Store stock must not change.
+- Store stock increases exactly once.
 - Loyalty must not change.
 - Cash/POS records must not change.
 
@@ -225,11 +225,11 @@ Posting a receipt must atomically:
 
 If a posted receipt is wrong, use a documented reversal/adjustment path.
 
-Never directly edit warehouse stock to "fix" the receipt.
+Never directly edit store stock to "fix" the receipt.
 
 ---
 
-# 6. Warehouse Inventory
+# 6. Legacy Warehouse Inventory (inactive under D-028)
 
 ## Purpose
 
@@ -259,7 +259,7 @@ StockBalance is a projection for fast reads.
 
 ---
 
-# 7. Warehouse → Store Transfer
+# 7. Legacy Warehouse → Store Transfer (inactive under D-028)
 
 ## Purpose
 
@@ -411,12 +411,12 @@ COD is for customer orders, not normal counter POS sale.
 - No coupon engine.
 - No gift cards.
 - No store credit.
-- No offline sync engine in initial V1.
+- D-022 permits the separately scoped offline cash path in `docs/OFFLINE_POS.md`.
 - No negative quantity sale lines.
 
 ## Server authority
 
-The server must obtain and validate the authoritative modern-trade quote for
+The server must create and validate a Lite-owned quote for
 regular/applied item prices, promotion and membership eligibility, subtotal,
 discount, and final total. Lite validates the cart and quote, then checks stock
 and records the validated quote values.
@@ -424,6 +424,10 @@ and records the validated quote values.
 Never trust prices, discounts, tiers, or totals sent by the browser. Cashiers
 cannot enter prices/discounts or select membership tiers. An expired or invalid
 quote cannot finalize a sale.
+
+For D-022 offline cash sales only, the server records the owner-approved
+Lite regular catalog snapshot and validates every submitted line and
+total against that stored snapshot. No browser-supplied price is authoritative.
 
 ## Finalization transaction
 
@@ -685,10 +689,19 @@ Record money received/refunded for sales and orders.
 - Refunds create explicit refund effects.
 - Do not silently overwrite payment history.
 
-Lite COD order creation must obtain and validate a Modern-trade quote on the
-distinct `COD` channel. The order stores the accepted quote snapshot and uses
-its final total for the pending payment; a pricing-service error blocks order
-creation rather than falling back to Lite catalog prices.
+Lite COD order creation obtains and validates a local quote on the distinct
+`COD` channel. The order stores the accepted quote snapshot and uses its final
+total for the pending payment. A POS-only member rule never applies to COD.
+
+## Lite creator commission (D-027)
+
+Owner/Admin records one creator code at verified member enrollment. A creator
+earns 1.00% of the member's eligible net merchandise spend on every future
+paid Lite purchase. POS accrues at finalization; COD accrues at delivered and
+paid. Delivery charges are excluded. Returns create immutable negative ledger
+entries. The 14-day hold determines pending versus available commission.
+Retries cannot duplicate earnings or reversals. The website displays a
+read-only Lite balance and cannot change it. No automatic payout is included.
 
 ## Limits
 

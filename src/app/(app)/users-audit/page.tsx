@@ -85,7 +85,7 @@ export default async function UsersAuditPage({
             Role
             <select name="role" defaultValue={Role.CASHIER_STORE}>
               <option value={Role.CASHIER_STORE}>Cashier / Store</option>
-              <option value={Role.WAREHOUSE_STAFF}>Warehouse Staff</option>
+              <option value={Role.WAREHOUSE_STAFF}>Stock Receiver</option>
               <option value={Role.OWNER_ADMIN}>Owner / Admin</option>
             </select>
           </label>
@@ -123,7 +123,7 @@ export default async function UsersAuditPage({
                     <small>{user.email}</small>
                     {user.id === actor.id ? <small>Current account</small> : null}
                   </td>
-                  <td>{user.role.replaceAll("_", " ")}</td>
+                  <td>{user.role === Role.WAREHOUSE_STAFF ? "Stock Receiver" : user.role.replaceAll("_", " ")}</td>
                   <td>{user.active ? "ACTIVE" : "INACTIVE"}</td>
                   <td>{formatNepalDateTime(user.createdAt)}</td>
                   <td>
@@ -131,7 +131,7 @@ export default async function UsersAuditPage({
                       <input type="hidden" name="userId" value={user.id} />
                       <select name="role" defaultValue={user.role}>
                         <option value={Role.CASHIER_STORE}>Cashier</option>
-                        <option value={Role.WAREHOUSE_STAFF}>Warehouse</option>
+                        <option value={Role.WAREHOUSE_STAFF}>Stock Receiver</option>
                         <option value={Role.OWNER_ADMIN}>Owner/Admin</option>
                       </select>
                       <select

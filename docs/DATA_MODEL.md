@@ -1,5 +1,9 @@
 # Pasalho Lite V1 — Data Model
 
+Under D-028, new purchase receipt movements and balances use `STORE_MAIN`.
+Warehouse and transfer tables remain for historical integrity; they do not
+define the current store-only workflow.
+
 ## 1. Data principles
 
 - PostgreSQL is the single source of truth.
@@ -224,7 +228,10 @@ Fields:
 - id
 - phoneNormalized
 - phoneDisplay
-- membershipIdentityId nullable, unique external customer identity in the authoritative modern-trade system
+- membershipNumber nullable, unique Lite-issued number
+- membershipTier/status/enrolledAt nullable; set only by Owner/Admin enrollment
+- creatorId nullable, immutable acquisition creator link
+- membershipIdentityId nullable, legacy external identity reference only
 - name nullable
 - notes nullable
 - active
@@ -234,7 +241,17 @@ Fields:
 Constraint:
 
 - phoneNormalized unique
-- membershipIdentityId unique when present; it is only an identity link, not a local membership tier/status record
+- membershipNumber unique when present
+- membershipIdentityId remains unique for historical compatibility and is not pricing authority
+
+### MemberPriceRule and CreatorCommissionEntry
+
+`MemberPriceRule` stores one SKU/tier/channel price with effective dates,
+activation state, and version. `LocalPricingQuote` binds a short-lived signed
+snapshot to one sale reference. `Creator` owns a unique code. Immutable
+`CreatorCommissionEntry` records EARN and REVERSAL amounts at 1.00% of eligible
+net merchandise spend with a 14-day availability date and unique source key.
+The website can read aggregates but cannot alter the ledger.
 
 ### LoyaltyAccount
 
@@ -336,8 +353,14 @@ Fields:
 - currency nullable
 
 Historical snapshots protect receipts from later product edits.
-New POS sales persist the authoritative modern-trade quote snapshot. Existing
+New POS sales persist the Lite-owned quote snapshot. Existing
 sales remain unchanged and retain their original nullable pricing fields.
+
+D-022 offline cash sales store their `OfflineSnapshot` reference and terminal
+identity in `pricingQuoteSnapshot`; their `pricingQuoteId` remains null. New
+`OfflineTerminal`, `OfflineSnapshot`, and `OfflineSubmission` tables preserve
+device approval, immutable price snapshots, and ingestion outcomes. Details:
+`docs/OFFLINE_POS.md`.
 
 ### Payment
 
@@ -420,7 +443,7 @@ Fields:
 - discountAmount
 - lineTotal
 
-The accepted COD quote snapshot records authoritative regular/applied prices,
+The accepted COD quote snapshot records Lite regular/applied prices,
 membership eligibility, promotion version, channel, and pricing-rule version.
 Legacy orders without a quote snapshot retain their historical recorded
 amounts.

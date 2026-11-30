@@ -65,16 +65,16 @@ beforeAll(async () => {
 });
 
 describe("Phase 1 products and inventory ledger", () => {
-  it("creates zero stock projections for both V1 locations", async () => {
+  it("creates a zero stock projection for the store", async () => {
     const balances = await prisma.stockBalance.findMany({
       where: { productId },
       include: { location: true },
     });
 
-    expect(balances).toHaveLength(2);
+    expect(balances).toHaveLength(1);
     expect(
       balances.map((balance) => balance.location.type).sort(),
-    ).toEqual([LocationType.STORE, LocationType.WAREHOUSE].sort());
+    ).toEqual([LocationType.STORE]);
 
     for (const balance of balances) {
       expect(balance.onHand.toString()).toBe("0");

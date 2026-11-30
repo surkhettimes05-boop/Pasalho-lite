@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   PaymentMethod,
@@ -13,6 +13,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { createCustomer } from "@/modules/customers/customer.service";
+import { createCreator, enrollLiteMember, saveMemberPriceRule } from "@/modules/membership/membership.service";
 import {
   adjustInventory,
   reconcileInventoryBalance,
@@ -21,9 +22,8 @@ import { reconcileLoyaltyAccount } from "@/modules/loyalty/loyalty.service";
 import { finalizeSale } from "@/modules/pos/pos.service";
 import { createProduct } from "@/modules/products/product.service";
 import { processReturn } from "@/modules/returns/return.service";
-import { installModernPricingMock } from "./helpers/modern-pricing-mock";
-import type { ModernPricingMockCleanup } from "./helpers/modern-pricing-mock";
 import { updateProduct } from "@/modules/products/product.service";
+import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 const suffix = randomUUID().slice(0, 8);
 const digits = suffix.replace(/\D/g, "").padEnd(8, "7").slice(0, 8);
@@ -36,7 +36,7 @@ let storeId: string;
 let saleId: string;
 let saleLineId: string;
 let firstReturnId: string;
-let restorePricingMock: ModernPricingMockCleanup | undefined;
+let restorePricingMock: ReturnType<typeof installModernPricingMock>;
 
 beforeAll(async () => {
   restorePricingMock = installModernPricingMock();
@@ -74,6 +74,8 @@ beforeAll(async () => {
       notes: "",
     })
   ).id;
+  const creator = await createCreator(owner, { code: `P7${suffix}`.toUpperCase(), name: "Phase 7 creator", phone: `96${digits}` });
+  await enrollLiteMember(owner, { customerId, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
 
   await adjustInventory(owner, {
     productId,
@@ -94,7 +96,7 @@ beforeAll(async () => {
   saleId = sale.sale.id;
   saleLineId = sale.sale.items[0].id;
 });
-
+afterAll(() => restorePricingMock?.());
 async function stock() {
   return prisma.stockBalance.findUniqueOrThrow({
     where: {
@@ -119,12 +121,9 @@ async function payment() {
 
 describe("Phase 7 POS returns and refunds", () => {
   it("starts from finalized sale with stock 8 and loyalty 2 points / Rs 200 remainder", async () => {
-    const saleOutbox = await prisma.creatorAttributionOutbox.findUniqueOrThrow({
-      where: { saleId },
-    });
-    const salePayload = saleOutbox.payload as Record<string, unknown>;
-    expect(salePayload.costStatus).toBe("VERIFIED");
-    expect(salePayload.cogsNpr).toBe("600.00");
+    const earn = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:SALE:${saleId}` } });
+    expect(earn.amount.toFixed(2)).toBe("12.00");
+    expect(earn.eligibleSpend.toFixed(2)).toBe("1200.00");
 
     const balance = await stock();
     expect(balance.onHand.toString()).toBe("8");
@@ -134,6 +133,27 @@ describe("Phase 7 POS returns and refunds", () => {
     });
     expect(loyalty.pointBalance).toBe(2);
     expect(loyalty.spendRemainder.toFixed(2)).toBe("200.00");
+  });
+
+  it("rejects unauthorized pricing and refunds without financial mutation", async () => {
+    const beforeStock = (await stock()).onHand.toString();
+    const beforePayment = (await payment()).refundedAmount.toFixed(2);
+    const key = "security-" + suffix;
+    const saleInput = { idempotencyKey: key, paymentMethod: PaymentMethod.CASH, customerId, items: [{ productId, quantity: "1", unitPrice: "0.01" }] };
+    await expect(finalizeSale(cashier, saleInput)).rejects.toThrow();
+    expect(await prisma.sale.count({where:{idempotencyKey:key}})).toBe(0);
+    const product = await prisma.product.findUniqueOrThrow({where:{id:productId}});
+    await expect(updateProduct(cashier, productId, {
+      sku:product.sku, barcode:product.barcode ?? "", name:product.name, category:"Test", unit:product.unit,
+      costPrice:"300.00", sellingPrice:"0.01", mrp:"650.00", warehouseMinStock:"0", storeMinStock:"0", active:true
+    })).rejects.toMatchObject({code:"UNAUTHORIZED_ACTION"});
+    expect((await prisma.product.findUniqueOrThrow({where:{id:productId}})).sellingPrice.toFixed(2)).toBe("600.00");
+    const refund = {sourceType:ReturnSourceType.SALE,sourceId:saleId,reason:"Security regression",idempotencyKey:key,items:[{originalLineId:saleLineId,quantity:"1",physicallyReturned:false,restockQuantity:"0"}]};
+    await expect(processReturn({...cashier,role:Role.WAREHOUSE_STAFF},refund)).rejects.toMatchObject({code:"UNAUTHORIZED_ACTION"});
+    await expect(processReturn(cashier,refund)).rejects.toMatchObject({code:"UNUSUAL_REFUND_REQUIRES_ADMIN"});
+    expect(await prisma.returnRecord.count({where:{idempotencyKey:key}})).toBe(0);
+    expect((await stock()).onHand.toString()).toBe(beforeStock);
+    expect((await payment()).refundedAmount.toFixed(2)).toBe(beforePayment);
   });
 
   it("returns one unit atomically: restock +1, refund Rs 600, loyalty reverses correctly", async () => {
@@ -154,21 +174,10 @@ describe("Phase 7 POS returns and refunds", () => {
 
     firstReturnId = result.id;
 
-    const returnOutbox = await prisma.creatorAttributionOutbox.findUniqueOrThrow({
-      where: { returnId: firstReturnId },
-    });
-    const returnPayload = returnOutbox.payload as Record<string, unknown>;
-    const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
-    const expectedPhoneHash = createHash("sha256")
-      .update(customer.phoneNormalized.replace(/^\\+977/, ""))
-      .digest("hex");
-    expect(returnOutbox.eventKey).toBe(`pos-return:${firstReturnId}`);
-    expect(returnPayload.eventType).toBe("POS_SALE_RETURNED");
-    expect(returnPayload.originalSourceTransactionId).toBe(saleId);
-    expect(returnPayload.customerPhoneHash).toBe(expectedPhoneHash);
-    expect(returnPayload.refundAmountNpr).toBe("600.00");
-    expect(returnPayload.reversedCogsNpr).toBe("300.00");
-    expect(returnPayload.costStatus).toBe("VERIFIED");
+    const reversal = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-reversal:${firstReturnId}` } });
+    expect(reversal.originSourceId).toBe(saleId);
+    expect(reversal.eligibleSpend.toFixed(2)).toBe("-600.00");
+    expect(reversal.amount.toFixed(2)).toBe("-6.00");
 
     expect(result.kind).toBe(ReturnKind.REFUND);
     expect(result.refundAmount.toFixed(2)).toBe("600.00");
@@ -220,7 +229,7 @@ describe("Phase 7 POS returns and refunds", () => {
     expect(replay.id).toBe(firstReturnId);
     expect((await stock()).onHand.toString()).toBe("9");
     expect((await payment()).refundedAmount.toFixed(2)).toBe("600.00");
-    expect(await prisma.creatorAttributionOutbox.count({ where: { returnId: firstReturnId } })).toBe(1);
+    expect(await prisma.creatorCommissionEntry.count({ where: { idempotencyKey: `creator-reversal:${firstReturnId}` } })).toBe(1);
 
     expect(
       await prisma.returnRecord.count({
@@ -344,25 +353,16 @@ describe("Phase 7 POS returns and refunds", () => {
     ).rejects.toThrow();
   });
 
-  it("refunds partial and full member returns at the original applied price", async () => {
+  it("refunds partial and full member returns at the original quoted price", async () => {
     const member = await createCustomer(cashier, {
       phone: `97${digits}`,
       name: "Discounted Return Member",
       notes: "",
     });
-    const membershipIdentityId = randomUUID();
-    await prisma.customer.update({
-      where: { id: member.id },
-      data: { membershipIdentityId },
-    });
-    restorePricingMock?.setMembershipProfile(membershipIdentityId, {
-      membershipNumber: 23,
-      membershipTier: "REGISTERED_MEMBER",
-      membershipStatus: "ACTIVE",
-    });
-
+    await enrollLiteMember(owner, { customerId: member.id, tier: "REGISTERED_MEMBER", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    await saveMemberPriceRule(owner, { productId, tier: "REGISTERED_MEMBER", channel: "POS", memberPrice: "595.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
     const sale = await finalizeSale(cashier, {
-      idempotencyKey: `p7-discounted-sale-${suffix}`,
+      idempotencyKey: `p7-lite-price-sale-${suffix}`,
       paymentMethod: PaymentMethod.CASH,
       customerId: member.id,
       items: [{ productId, quantity: "2" }],
@@ -392,8 +392,8 @@ describe("Phase 7 POS returns and refunds", () => {
     const partial = await processReturn(cashier, {
       sourceType: ReturnSourceType.SALE,
       sourceId: sale.sale.id,
-      reason: "One discounted unit returned",
-      idempotencyKey: `p7-discounted-return-one-${suffix}`,
+      reason: "One Lite-priced unit returned",
+      idempotencyKey: `p7-lite-price-return-one-${suffix}`,
       items: [
         {
           originalLineId: line.id,
@@ -408,8 +408,8 @@ describe("Phase 7 POS returns and refunds", () => {
     const finalReturn = await processReturn(cashier, {
       sourceType: ReturnSourceType.SALE,
       sourceId: sale.sale.id,
-      reason: "Final discounted unit returned",
-      idempotencyKey: `p7-discounted-return-two-${suffix}`,
+      reason: "Final Lite-priced unit returned",
+      idempotencyKey: `p7-lite-price-return-two-${suffix}`,
       items: [
         {
           originalLineId: line.id,
@@ -434,5 +434,3 @@ describe("Phase 7 POS returns and refunds", () => {
     ).toBe("1190.00");
   });
 });
-
-afterAll(() => restorePricingMock?.());

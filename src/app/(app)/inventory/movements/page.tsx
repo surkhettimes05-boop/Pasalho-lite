@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { LocationType, Role } from "@/generated/prisma/client";
+import { LocationType } from "@/generated/prisma/client";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import { getMovementPage } from "@/modules/inventory/inventory.service";
 
@@ -26,14 +26,11 @@ export default async function MovementHistoryPage({
 }: {
   searchParams: Promise<{ q?: string; page?: string }>;
 }) {
-  const user = await requireCurrentUser();
+  await requireCurrentUser();
   const params = await searchParams;
   const q = params.q?.trim() ?? "";
   const page = pageNumber(params.page);
-  const locationTypes =
-    user.role === Role.CASHIER_STORE
-      ? [LocationType.STORE]
-      : [LocationType.WAREHOUSE, LocationType.STORE];
+  const locationTypes = [LocationType.STORE];
 
   const history = await getMovementPage({
     search: q,

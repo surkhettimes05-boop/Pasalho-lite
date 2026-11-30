@@ -1,21 +1,25 @@
 # Pasalho Lite V1 — Operational Workflows
 
-## 1. Supplier receipt → warehouse
+Under D-028, there is no physical warehouse. New deliveries follow the direct
+store receipt flow below. The transfer workflow remains only for historical
+records and migration of previously recorded stock.
 
-1. Warehouse staff opens Receive Stock.
+## 1. Supplier receipt → store
+
+1. Authorized staff opens Receive Stock.
 2. Selects or enters supplier/source reference.
 3. Adds SKUs and received quantities.
 4. Confirms unit cost.
 5. Reviews the receipt.
 6. Posts the receipt.
 7. System creates the receipt record.
-8. System creates one PURCHASE_RECEIPT inventory movement per SKU.
-9. Warehouse stock projection increases.
+8. System creates one PURCHASE_RECEIPT inventory movement per SKU at the store.
+9. Store stock projection increases and is available for POS/COD.
 10. Receipt becomes posted and auditable.
 
 Retrying the same post action must not duplicate stock.
 
-## 2. Warehouse → store transfer
+## 2. Legacy warehouse → store transfer (inactive under D-028)
 
 ### Create
 
@@ -51,27 +55,31 @@ Retrying the same post action must not duplicate stock.
 1. Cashier opens POS.
 2. Scans barcode or searches SKU.
 3. Adds quantity.
-4. Cashier optionally looks up a customer by phone; the server verifies linked
-   membership and displays only a masked phone, member number, tier, and status.
-   An Owner/Admin may link that local customer to a verified modern-trade identity.
-5. Lite automatically requests an authoritative quote whenever the customer,
+4. Cashier optionally looks up a customer by phone; Lite reads its own
+   membership and displays a masked phone, member number, tier, and status.
+   Owner/Admin verifies and enrolls members, optionally linking one creator.
+5. Lite automatically creates a local quote whenever the customer,
    cart, or quantity changes and displays only quote-returned prices and savings.
 6. Cashier selects payment method and finalizes only with a current signed quote.
-7. Server validates the quote with modern-trade, then atomically:
+7. Server validates the local quote, then atomically:
    - creates Sale
    - creates SaleItems
    - creates Payment
    - creates POS_SALE inventory movements
    - decreases store stock
    - creates loyalty transaction when eligible
+   - creates a 1% creator commission entry when an enrolled member is linked
 8. Receipt shows regular/applied prices, savings, promotion, membership
    snapshots, discount, final amount paid, and payment method.
 
-Lite stores the authoritative quote, regular/applied prices, discounts,
+Lite stores its quote, regular/applied prices, discounts,
 promotion and membership snapshots, quote ID, pricing-rule version, and
 currency. The quote is bound to the idempotent sale reference. If quote
-creation/validation fails or the service is unavailable, no local price
-fallback is allowed and the sale must not partially finalize.
+creation/validation fails, no sale may partially finalize. The Modern Trade
+website is not on the sale path. POS returns reverse any related creator
+commission in the same transaction as the refund.
+D-022 adds a separate, restricted cash-only offline workflow. See
+`docs/OFFLINE_POS.md`. The online quote workflow above remains unchanged.
 Cashiers cannot enter prices or discounts, select a tier, or assign Founding
 1,000. QR membership scanning is not offered because the current POS device
 architecture supports keyboard-wedge product barcodes but has no QR/camera

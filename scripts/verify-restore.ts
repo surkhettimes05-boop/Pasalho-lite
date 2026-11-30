@@ -18,6 +18,10 @@ const tables = [
   "PurchaseReceipt",
   "Transfer",
   "Customer",
+  "Creator",
+  "MemberPriceRule",
+  "LocalPricingQuote",
+  "CreatorCommissionEntry",
   "LoyaltyAccount",
   "LoyaltyTransaction",
   "Sale",
@@ -52,7 +56,9 @@ async function snapshot(connectionString: string) {
         COALESCE((SELECT SUM("amount") FROM "Payment"), 0)::text AS payment_amount,
         COALESCE((SELECT SUM("refundedAmount") FROM "Payment"), 0)::text AS payment_refunded,
         COALESCE((SELECT SUM("pointBalance") FROM "LoyaltyAccount"), 0)::text AS loyalty_points,
-        COALESCE((SELECT SUM("expectedCash") FROM "DailyClose"), 0)::text AS close_expected
+        COALESCE((SELECT SUM("expectedCash") FROM "DailyClose"), 0)::text AS close_expected,
+        COALESCE((SELECT COUNT(*) FROM "Customer" WHERE "membershipNumber" IS NOT NULL), 0)::text AS members,
+        COALESCE((SELECT SUM("amount") FROM "CreatorCommissionEntry"), 0)::text AS creator_commission_balance
     `);
 
     return { counts, integrity: integrity.rows[0] };

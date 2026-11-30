@@ -7,7 +7,6 @@ import { requireCurrentUser } from "@/lib/auth/current-user";
 import { BusinessError } from "@/lib/business-error";
 import {
   cancelTransfer,
-  createTransfer,
   dispatchTransfer,
   markTransferReady,
   receiveTransfer,
@@ -34,33 +33,9 @@ function redirectError(transferId: string | null, error: unknown): never {
   redirect(transferId ? `/transfers/${transferId}?error=${code}` : `/transfers?error=${code}`);
 }
 
-export async function createTransferAction(formData: FormData) {
-  const user = await requireCurrentUser();
-  const lineCount = Number(value(formData, "lineCount"));
-
-  if (!Number.isInteger(lineCount) || lineCount < 1 || lineCount > 100) {
-    redirect("/transfers?error=INVALID_TRANSFER_INPUT");
-  }
-
-  const items = Array.from({ length: lineCount }, (_, index) => ({
-    productId: value(formData, `productId_${index}`),
-    requestedQuantity: value(formData, `quantity_${index}`),
-  }));
-
-  let transferId: string;
-
-  try {
-    const transfer = await createTransfer(user, {
-      notes: value(formData, "notes"),
-      items,
-    });
-    transferId = transfer.id;
-  } catch (error) {
-    redirectError(null, error);
-  }
-
-  revalidatePath("/transfers");
-  redirect(`/transfers/${transferId}?success=created`);
+export async function createTransferAction() {
+  await requireCurrentUser();
+  redirect("/transfers?error=TRANSFERS_DISABLED");
 }
 
 export async function markTransferReadyAction(formData: FormData) {

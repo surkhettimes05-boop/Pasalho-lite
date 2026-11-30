@@ -45,32 +45,6 @@ export function parseEnv(input: Record<string, string | undefined>) {
       );
     }
 
-    if (
-      !parsed.MODERN_PRICING_API_URL ||
-      !parsed.MODERN_PRICING_SERVICE_TOKEN ||
-      !parsed.MODERN_PRICING_STORE_REFERENCE
-    ) {
-      throw new Error(
-        "Production requires the authoritative member pricing service configuration.",
-      );
-    }
-
-    const pricingUrl = new URL(parsed.MODERN_PRICING_API_URL);
-    if (pricingUrl.protocol !== "https:" || pricingUrl.pathname !== "/") {
-      throw new Error(
-        "Production member pricing API URL must be an HTTPS origin.",
-      );
-    }
-
-    if (
-      /replace|changeme|example|secret/i.test(
-        parsed.MODERN_PRICING_SERVICE_TOKEN,
-      )
-    ) {
-      throw new Error(
-        "Production member pricing service token must be a unique random value.",
-      );
-    }
   }
 
   return parsed;

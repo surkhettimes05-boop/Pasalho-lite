@@ -12,12 +12,15 @@
 .env
 .env.*
 !.env.example
+!.env.pilot.local.example
 
 # Prisma generated client
 /src/generated/prisma
 
 # testing
 /coverage
+/test-results
+*.tsbuildinfo
 
 # misc
 .DS_Store

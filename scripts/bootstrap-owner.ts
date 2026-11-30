@@ -46,19 +46,9 @@ async function main() {
       );
     }
 
-    const warehouseId = randomUUID();
     const storeId = randomUUID();
     const userId = randomUUID();
 
-    const warehouse = await client.query(
-      `INSERT INTO "Location" (id, code, name, type, active, "createdAt", "updatedAt")
-       VALUES ($1, 'WAREHOUSE_MAIN', 'Central Warehouse', 'WAREHOUSE', TRUE, NOW(), NOW())
-       ON CONFLICT (code) DO UPDATE
-         SET name = EXCLUDED.name, type = EXCLUDED.type,
-             active = TRUE, "updatedAt" = NOW()
-       RETURNING id, code`,
-      [warehouseId],
-    );
     const store = await client.query(
       `INSERT INTO "Location" (id, code, name, type, active, "createdAt", "updatedAt")
        VALUES ($1, 'STORE_MAIN', 'Pasalho Store', 'STORE', TRUE, NOW(), NOW())
@@ -80,7 +70,6 @@ async function main() {
       email: user.rows[0].email,
       role: user.rows[0].role,
       active: user.rows[0].active,
-      warehouseId: warehouse.rows[0].id,
       storeId: store.rows[0].id,
       environment: env.APP_ENV,
     };
@@ -92,7 +81,7 @@ async function main() {
 
     await client.query("COMMIT");
     console.log(
-      `Production bootstrap completed for ${user.rows[0].email}; warehouse=${warehouse.rows[0].code}; store=${store.rows[0].code}.`,
+      `Production bootstrap completed for ${user.rows[0].email}; store=${store.rows[0].code}.`,
     );
   } catch (error) {
     await client.query("ROLLBACK");

@@ -67,9 +67,10 @@ export default async function ReceiptDetailPage({
       </header>
 
       {query.success === "posted" ? (
-        <p className="success-message" role="status">
-          Receipt posted and warehouse inventory updated.
-        </p>
+        <div className="success-message" role="status">
+          Receipt posted. Store stock is updated and these products are available
+          to POS and orders.
+        </div>
       ) : null}
 
       <section className="summary-grid">

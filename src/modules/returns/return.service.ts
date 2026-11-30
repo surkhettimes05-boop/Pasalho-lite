@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   CustomerOrderStatus,
   InventoryMovementType,
@@ -17,6 +16,7 @@ import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
+import { recordCreatorReversal } from "@/modules/creator-commission/commission.service";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
 import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
@@ -544,14 +544,6 @@ export async function processReturn(
 
           const now = new Date();
           const kind = isRecovery ? ReturnKind.RECOVERY : ReturnKind.REFUND;
-          const hasCompletePosCost = source.sourceType === ReturnSourceType.SALE &&
-            source.lines.every((line) => line.unitCostSnapshot != null);
-          const reversedCogs = hasCompletePosCost
-            ? preparedItems.reduce((sum, item) => {
-                const originalLine = lineById.get(item.originalLineId)!;
-                return sum.add(originalLine.unitCostSnapshot!.mul(item.quantity));
-              }, new Prisma.Decimal(0))
-            : null;
           const record = await tx.returnRecord.create({
             data: {
               returnNumber: buildReturnNumber(now),
@@ -572,42 +564,14 @@ export async function processReturn(
             include: returnInclude,
           });
 
-          // Only finalized POS sales generate POS reversal events. Customer web
-          // orders have their own commerce lifecycle and must not be double-reversed.
-          if (
-            source.sourceType === ReturnSourceType.SALE &&
-            source.customerId &&
-            !isRecovery &&
-            refundTotal.greaterThan(0)
-          ) {
-            const customer = await tx.customer.findUnique({
-              where: { id: source.customerId },
-              select: { phoneNormalized: true },
+          if (source.customerId && !isRecovery && refundTotal.greaterThan(0)) {
+            await recordCreatorReversal(tx, {
+              originalSourceType: source.sourceType === ReturnSourceType.SALE ? "SALE" : "CUSTOMER_ORDER",
+              originalSourceId: source.id,
+              returnId: record.id,
+              refundedMerchandise: refundTotal,
+              occurredAt: now,
             });
-            if (customer?.phoneNormalized) {
-              const customerPhoneHash = createHash("sha256")
-                .update(customer.phoneNormalized.replace(/^\\+977/, ""))
-                .digest("hex");
-              await tx.creatorAttributionOutbox.create({
-                data: {
-                  returnId: record.id,
-                  eventKey: `pos-return:${record.id}`,
-                  payload: {
-                    schemaVersion: 1,
-                    eventType: "POS_SALE_RETURNED",
-                    sourceSystem: "POS",
-                    sourceTransactionId: record.id,
-                    originalSourceTransactionId: source.id,
-                    sourceTransactionNumber: record.returnNumber,
-                    customerPhoneHash,
-                    refundAmountNpr: refundTotal.toFixed(2),
-                    reversedCogsNpr: reversedCogs?.toFixed(2) ?? null,
-                    costStatus: reversedCogs !== null ? "VERIFIED" : "UNKNOWN",
-                    completedAt: now.toISOString(),
-                  },
-                },
-              });
-            }
           }
 
           for (const item of preparedItems) {

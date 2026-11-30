@@ -46,7 +46,7 @@ beforeAll(async () => {
   owner = { id: user.id, name: user.name, email: user.email, role: user.role };
   cashier = { ...owner, role: Role.CASHIER_STORE };
   warehouse = { ...owner, role: Role.WAREHOUSE_STAFF };
-  activeLocations = await prisma.location.count({ where: { active: true } });
+  activeLocations = await prisma.location.count({ where: { active: true, type: "STORE" } });
 
   const staleXlsx = await prisma.product.findUnique({
     where: { sku: "BULK-XLSX-ONE" },
@@ -58,6 +58,21 @@ beforeAll(async () => {
 });
 
 describe("bulk SKU import", () => {
+  it("accepts a store-only template without a warehouse column", async () => {
+    const file = new File(
+      [
+        "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Store Minimum,Active\n" +
+          `STORE-ONLY-${suffix},,Store item,Test,pcs,10,20,,2,true`,
+      ],
+      "store-only.csv",
+      { type: "text/csv" },
+    ) as unknown as globalThis.File;
+
+    const preview = await previewBulkProductImport(owner, file);
+    expect(preview.validRows).toBe(1);
+    expect(preview.rows[0].warehouseMinStock).toBe("0");
+  });
+
   it("imports a valid CSV atomically with zero balances and no inventory movement", async () => {
     const key = `bulk-csv-${suffix}`;
     const file = csvFile([
@@ -344,14 +359,14 @@ describe("bulk SKU import", () => {
 
   it("allows imported products to gain stock only through a posted purchase receipt", async () => {
     expect(importedReceiptProductId).not.toBe("");
-    const warehouseLocation = await prisma.location.findUniqueOrThrow({
-      where: { code: "WAREHOUSE_MAIN" },
+    const storeLocation = await prisma.location.findUniqueOrThrow({
+      where: { code: "STORE_MAIN" },
     });
     const before = await prisma.stockBalance.findUniqueOrThrow({
       where: {
         productId_locationId: {
           productId: importedReceiptProductId,
-          locationId: warehouseLocation.id,
+          locationId: storeLocation.id,
         },
       },
     });
@@ -380,7 +395,7 @@ describe("bulk SKU import", () => {
       where: {
         productId_locationId: {
           productId: importedReceiptProductId,
-          locationId: warehouseLocation.id,
+          locationId: storeLocation.id,
         },
       },
     });
@@ -389,7 +404,7 @@ describe("bulk SKU import", () => {
       await prisma.inventoryMovement.count({
         where: {
           productId: importedReceiptProductId,
-          locationId: warehouseLocation.id,
+          locationId: storeLocation.id,
           type: InventoryMovementType.PURCHASE_RECEIPT,
         },
       }),

@@ -1,5 +1,8 @@
 # Pasalho Lite V1 — Architecture Guardrails
 
+Current operations are store only under D-028. Preserve warehouse and transfer
+data structures for historical records, while new receipts write to store stock.
+
 ## 1. System shape
 
 Pasalho Lite is a modular monolith.
@@ -35,25 +38,25 @@ The modules share one database but must keep clear domain boundaries.
 
 These are code organization boundaries, not separate deployed services.
 
-## 2.1 Authoritative pricing boundary
+## 2.1 Lite pricing and commission authority
 
-The POS requests a signed quote from the existing modern-trade service using
-the trusted store reference, exact SKU/quantity cart, and any verified customer
-reference. Membership identity, status, tier eligibility, promotions, and
-price calculation remain owned by modern-trade. Lite does not calculate or
-fall back to local member prices.
+Lite owns the product regular price, member enrollment, POS/COD member-price
+rules, and short-lived signed quotes. Owner/Admin configures rules; the server
+validates the exact cart, customer, tier, channel, price, and idempotent sale
+reference. The sale or order persists the quote and price snapshots. Cashiers
+cannot enter prices or assign tiers.
 
-Before creating a sale, Lite sends the quote token, cart, customer, channel, and
-idempotent sale reference back to modern-trade for validation. A valid quote is
-bound to that sale and its canonical price, discount, currency, rule version,
-and membership/promotion snapshots are persisted with the Lite transaction.
-The service credential is server-only; production calls require HTTPS. If the
-pricing service is unavailable, unauthenticated, or rejects the quote, the sale
-does not finalize.
+Lite also owns the immutable creator commission ledger. Verified enrollment
+links at most one creator to a customer. A paid POS sale or delivered/paid COD
+order creates a 1.00% earning on net merchandise after discounts within the
+money transaction. Returns create compensating entries. The website receives
+only authenticated read access to creator totals. Its outage cannot block Lite.
 
-This dependency does not add a Lite microservice or database. It is an
-explicit API boundary to the already-existing authority, not data
-synchronization.
+D-022 permits an owner-approved, time-limited offline regular-price snapshot
+for anonymous cash sales only. The server validates the stored snapshot when
+the transaction later synchronizes. See `docs/OFFLINE_POS.md`.
+
+Neither pricing nor creator accounting adds another Lite database or service.
 
 ## 3. Mutation pattern
 

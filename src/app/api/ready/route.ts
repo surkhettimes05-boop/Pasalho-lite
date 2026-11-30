@@ -6,10 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const [warehouse, store, owners] = await Promise.all([
-      prisma.location.count({
-        where: { code: "WAREHOUSE_MAIN", active: true },
-      }),
+    const [store, owners] = await Promise.all([
       prisma.location.count({
         where: { code: "STORE_MAIN", active: true },
       }),
@@ -18,13 +15,12 @@ export async function GET() {
       }),
     ]);
 
-    const ready = warehouse === 1 && store === 1 && owners >= 1;
+    const ready = store === 1 && owners >= 1;
 
     return NextResponse.json(
       {
         status: ready ? "ready" : "not_ready",
         database: "ok",
-        warehouse: warehouse === 1 ? "ok" : "missing",
         store: store === 1 ? "ok" : "missing",
         ownerAdmin: owners >= 1 ? "ok" : "missing",
       },

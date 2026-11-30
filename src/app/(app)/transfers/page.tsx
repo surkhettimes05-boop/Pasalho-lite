@@ -1,13 +1,11 @@
 import Link from "next/link";
-import { LocationType, Prisma, Role } from "@/generated/prisma/client";
-import { createTransferAction } from "@/app/(app)/transfers/actions";
-import { CreateTransferForm } from "@/components/create-transfer-form";
+import { Prisma } from "@/generated/prisma/client";
 import { requireCurrentUser } from "@/lib/auth/current-user";
-import { prisma } from "@/lib/db";
 import { formatNepalDateTime } from "@/lib/time";
 import { getTransferPage } from "@/modules/transfers/transfer.service";
 
 const errors: Record<string, string> = {
+  TRANSFERS_DISABLED: "New stock is received directly into the store.",
   PRODUCT_NOT_AVAILABLE: "Every transfer item must use an active product.",
   WAREHOUSE_NOT_FOUND: "The central warehouse is unavailable.",
   STORE_NOT_FOUND: "The store location is unavailable.",
@@ -27,69 +25,20 @@ export default async function TransfersPage({
 }: {
   searchParams: Promise<{ error?: string; page?: string }>;
 }) {
-  const user = await requireCurrentUser();
+  await requireCurrentUser();
   const params = await searchParams;
   const page = pageNumber(params.page);
-  const canCreate =
-    user.role === Role.OWNER_ADMIN || user.role === Role.WAREHOUSE_STAFF;
-
-  const warehouse = await prisma.location.findFirst({
-    where: {
-      code: "WAREHOUSE_MAIN",
-      type: LocationType.WAREHOUSE,
-      active: true,
-    },
-    select: { id: true },
-  });
-
-  const [history, products] = await Promise.all([
-    getTransferPage(page, 30),
-    warehouse
-      ? prisma.product.findMany({
-          where: { active: true },
-          orderBy: { name: "asc" },
-          select: {
-            id: true,
-            sku: true,
-            barcode: true,
-            name: true,
-            unit: true,
-            stockBalances: {
-              where: { locationId: warehouse.id },
-              select: {
-                onHand: true,
-                reserved: true,
-              },
-            },
-          },
-        })
-      : Promise.resolve([]),
-  ]);
-
-  const productOptions = products.map((product) => {
-    const balance = product.stockBalances[0];
-    const onHand = balance?.onHand ?? new Prisma.Decimal(0);
-    const reserved = balance?.reserved ?? new Prisma.Decimal(0);
-
-    return {
-      id: product.id,
-      sku: product.sku,
-      barcode: product.barcode,
-      name: product.name,
-      unit: product.unit,
-      warehouseAvailable: onHand.sub(reserved).toString(),
-    };
-  });
+  const history = await getTransferPage(page, 30);
 
   return (
     <div className="page-stack">
       <header className="page-header">
         <div>
           <p className="eyebrow">Inventory</p>
-          <h2>Warehouse → Store transfers</h2>
+          <h2>Past transfers</h2>
           <p className="muted">
-            Draft and prepare stock movements, dispatch from the warehouse, then
-            explicitly receive the physical shipment at the store.
+            Warehouse transfers are no longer used. Receive new stock directly
+            into the store.
           </p>
         </div>
         <span className="status-badge">{history.total} transfers</span>
@@ -99,15 +48,6 @@ export default async function TransfersPage({
         <p className="error-message" role="alert">
           {errors[params.error] ?? "The transfer operation failed."}
         </p>
-      ) : null}
-
-      {canCreate ? (
-        <section className="panel">
-          <CreateTransferForm
-            products={productOptions}
-            action={createTransferAction}
-          />
-        </section>
       ) : null}
 
       <section className="panel">

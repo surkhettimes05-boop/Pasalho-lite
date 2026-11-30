@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - "phase-*"
+      - feature/standalone-supermarket-pos
+      - feature/windows-sqlite-pos
   pull_request:
 
 permissions:
@@ -103,11 +105,6 @@ jobs:
 
           docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d pasalho_bootstrap -tAc \
-            "SELECT COUNT(*) FROM \"Location\" WHERE code='WAREHOUSE_MAIN' AND type='WAREHOUSE' AND active=true;" \
-            | grep -qx '1'
-
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
-            psql -h 127.0.0.1 -U pasalho -d pasalho_bootstrap -tAc \
             "SELECT COUNT(*) FROM \"Location\" WHERE code='STORE_MAIN' AND type='STORE' AND active=true;" \
             | grep -qx '1'
 
@@ -128,6 +125,9 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Import 3,000 products and stress POS search at 10,000
+        run: npm run test:catalog-capacity
 
       - name: Prove backup and restore
         shell: bash
@@ -173,8 +173,10 @@ jobs:
       - name: Production build
         run: npm run build
 
-      - name: Cloudflare Workers OpenNext build
-        run: npm run cloudflare:build
+      - name: Offline cash reconciliation HTTP end-to-end
+        env:
+          MODERN_PRICING_SERVICE_TOKEN: ci-offline-pricing-token-with-sufficient-length
+        run: npm run test:e2e:offline-http
 
       - name: Boot smoke test
         shell: bash
@@ -195,3 +197,40 @@ jobs:
 
           cat /tmp/pasalho-lite.log
           exit 1
+
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix desktop
+      - run: npm audit --prefix desktop --audit-level=high
+      - run: npm ci --legacy-peer-deps
+      - run: npm test --prefix desktop
+      - name: Electron runtime smoke with launch diagnostics
+        env:
+          DEBUG: pw:browser
+        run: node --test desktop/electron-smoke.mjs
+      - run: npm --prefix desktop run make
+      - name: Upload Windows acceptance installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: pasalho-lite-windows-acceptance
+          path: desktop/out/make/**/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify portable Windows executable
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem desktop/out -Directory | Where-Object { $_.Name -like '*-win32-x64' } | ForEach-Object { Get-ChildItem $_.FullName -Filter PasalhoPOS.exe }
+          if (@($exe).Count -ne 1) { throw 'Expected exactly one packaged POS executable' }
+      - name: Upload portable Windows POS
+        uses: actions/upload-artifact@v4
+        with:
+          name: pasalho-lite-windows-portable
+          path: desktop/out/*-win32-x64/
+          if-no-files-found: error
+          retention-days: 30

@@ -26,12 +26,6 @@ import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
-import {
-  createTransfer,
-  dispatchTransfer,
-  markTransferReady,
-  receiveTransfer,
-} from "@/modules/transfers/transfer.service";
 
 const suffix = randomUUID().slice(0, 8);
 const phoneTail = suffix.replace(/\D/g, "").padEnd(8, "7").slice(0, 8);
@@ -108,31 +102,6 @@ beforeAll(async () => {
     ],
   });
 
-  const transfer = await createTransfer(warehouseActor, {
-    notes: "Move loyalty test stock to store",
-    items: [
-      {
-        productId,
-        requestedQuantity: "100",
-      },
-    ],
-  });
-
-  await markTransferReady(warehouseActor, transfer.id);
-  const dispatched = await dispatchTransfer(warehouseActor, transfer.id, {
-    idempotencyKey: `phase5-dispatch-${suffix}`,
-  });
-
-  await receiveTransfer(cashier, transfer.id, {
-    idempotencyKey: `phase5-receive-${suffix}`,
-    items: [
-      {
-        transferItemId: dispatched.items[0].id,
-        receivedQuantity: "100",
-        discrepancyReason: "",
-      },
-    ],
-  });
 
   const [customerA, customerB, customerC] = await Promise.all([
     createCustomer(cashier, {
@@ -173,6 +142,7 @@ describe("Phase 5 customers and loyalty", () => {
     expect(normalizeCustomerPhone(phoneA)).toBe(`+977${phoneA}`);
     expect(normalizeCustomerPhone(formatted)).toBe(`+977${phoneA}`);
     expect(normalizeCustomerPhone(international00)).toBe(`+977${phoneA}`);
+    expect(normalizeCustomerPhone("9771234567")).toBe("+9779771234567");
 
     const found = await findCustomerByPhone(formatted);
     expect(found?.id).toBe(customerAId);
