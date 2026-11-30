@@ -69,22 +69,18 @@ function roleVisibility(role: Role) {
     cod: role !== Role.WAREHOUSE_STAFF,
     customers: role !== Role.WAREHOUSE_STAFF,
     cash: role !== Role.WAREHOUSE_STAFF,
-    warehouseInventory: role !== Role.CASHIER_STORE,
+    warehouseInventory: false,
     storeInventory: true,
-    transfers: role !== Role.CASHIER_STORE,
+    transfers: false,
   };
 }
 
-function locationTypesForRole(role: Role) {
-  if (role === Role.CASHIER_STORE) {
-    return [LocationType.STORE];
-  }
-
-  return [LocationType.WAREHOUSE, LocationType.STORE];
+function locationTypesForRole() {
+  return [LocationType.STORE];
 }
 
-async function currentInventory(role: Role) {
-  const locationTypes = locationTypesForRole(role);
+async function currentInventory() {
+  const locationTypes = locationTypesForRole();
 
   const [locations, products] = await Promise.all([
     prisma.location.findMany({
@@ -163,7 +159,7 @@ export async function getDashboardReport(
   const { start, end, operatingDate } =
     nepalOperatingDayBounds(operatingDateKey);
 
-  const inventoryPromise = currentInventory(role);
+  const inventoryPromise = currentInventory();
 
   const salesPromise = visibility.sales
     ? Promise.all([
@@ -348,7 +344,7 @@ export async function getReportsData(
     input.startDateKey,
     input.endDateKey,
   );
-  const inventoryPromise = currentInventory(role);
+  const inventoryPromise = currentInventory();
 
   const salesPromise = visibility.sales
     ? Promise.all([
@@ -436,7 +432,7 @@ export async function getReportsData(
     where: {
       createdAt: { gte: start, lt: end },
       location: {
-        type: { in: locationTypesForRole(role) },
+        type: { in: locationTypesForRole() },
       },
     },
     orderBy: { createdAt: "desc" },

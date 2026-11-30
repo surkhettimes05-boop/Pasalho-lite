@@ -1,4 +1,4 @@
-import { Prisma, Role } from "@/generated/prisma/client";
+import { LocationType, Prisma, Role } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
 import { assertRole } from "@/lib/auth/authorization";
 import { BusinessError } from "@/lib/business-error";
@@ -96,7 +96,7 @@ export async function initializeProductZeroBalances(
     locationIds ??
     (
       await tx.location.findMany({
-        where: { active: true },
+        where: { active: true, type: LocationType.STORE },
         select: { id: true },
       })
     ).map((location) => location.id);

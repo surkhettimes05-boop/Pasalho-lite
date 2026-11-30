@@ -13,7 +13,7 @@ import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
-import { verifiedCreatorPhoneHash } from "@/modules/creator-attribution/customer-identity";
+import { recordCreatorEarn } from "@/modules/creator-commission/commission.service";
 import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   applyEligibleSpend,
@@ -198,6 +198,11 @@ async function finalizeSaleTransaction(
             "Selected customer is unavailable.",
           );
         }
+        if (customer.membershipNumber !== pricingQuote.membershipNumber ||
+            customer.membershipTier !== pricingQuote.membershipTier ||
+            (customer.membershipStatus ?? "NOT_MEMBER") !== pricingQuote.membershipStatus) {
+          throw new BusinessError("QUOTE_MISMATCH", "Membership changed. Request a new quote.");
+        }
       }
 
       const productIds = parsed.items.map((item) => item.productId);
@@ -281,6 +286,17 @@ async function finalizeSaleTransaction(
         }
 
         const unitPrice = new Prisma.Decimal(quoteItem.regularUnitPrice);
+        if (!product.sellingPrice.equals(unitPrice)) {
+          throw new BusinessError("QUOTE_MISMATCH", "Catalog price changed. Request a new quote.");
+        }
+        if (quoteItem.promotionReference) {
+          const rule = await tx.memberPriceRule.findUnique({ where: { id: quoteItem.promotionReference } });
+          if (!rule || !rule.active || rule.productId !== product.id || rule.channel !== "POS" ||
+              rule.tier !== pricingQuote.membershipTier || rule.version !== quoteItem.promotionSnapshot?.version ||
+              !rule.memberPrice.equals(quoteItem.appliedUnitPrice) || rule.startsAt > new Date() || rule.endsAt <= new Date()) {
+            throw new BusinessError("QUOTE_MISMATCH", "Member price changed. Request a new quote.");
+          }
+        }
         const appliedUnitPrice = new Prisma.Decimal(
           quoteItem.appliedUnitPrice,
         );
@@ -319,17 +335,6 @@ async function finalizeSaleTransaction(
           "The validated pricing quote has inconsistent totals.",
         );
       }
-      const costEvidenceComplete = preparedItems.every(
-        (item) => item.unitCostSnapshot !== null,
-      );
-      const costOfGoods = costEvidenceComplete
-        ? preparedItems
-            .reduce(
-              (sum, item) => sum.add(item.unitCostSnapshot!.mul(item.quantity)),
-              new Prisma.Decimal(0),
-            )
-            .toDecimalPlaces(2)
-        : null;
       const now = new Date();
 
       const sale = await tx.sale.create({
@@ -407,28 +412,9 @@ async function finalizeSaleTransaction(
             })
           : null;
 
-      const customerPhoneHash = verifiedCreatorPhoneHash(sale.customer);
-      if (customerPhoneHash) {
-        await tx.creatorAttributionOutbox.create({
-          data: {
-            saleId: sale.id,
-            eventKey: `pos-sale:${sale.id}`,
-            payload: {
-              schemaVersion: 1,
-              eventType: "POS_SALE_COMPLETED",
-              sourceSystem: "POS",
-              sourceTransactionId: sale.id,
-              sourceTransactionNumber: sale.receiptNumber,
-              customerPhoneHash,
-              currency: "NPR",
-              eligibleSpendNpr: total.toFixed(2),
-              cogsNpr: costOfGoods?.toFixed(2) ?? null,
-              costStatus: costEvidenceComplete ? "VERIFIED" : "UNKNOWN",
-              completedAt: now.toISOString(),
-            },
-          },
-        });
-      }
+      const creatorCommission = parsed.customerId
+        ? await recordCreatorEarn(tx, { customerId: parsed.customerId, sourceType: "SALE", sourceId: sale.id, eligibleSpend: total, occurredAt: now })
+        : null;
 
       await tx.auditLog.create({
         data: {
@@ -449,6 +435,7 @@ async function finalizeSaleTransaction(
             pricingQuoteId: sale.pricingQuoteId,
             pricingRuleVersion: sale.pricingRuleVersion,
             loyaltyPointsEarned: loyaltyTransaction?.pointsDelta ?? 0,
+            creatorCommissionNpr: creatorCommission?.amount.toFixed(2) ?? null,
           },
         },
       });

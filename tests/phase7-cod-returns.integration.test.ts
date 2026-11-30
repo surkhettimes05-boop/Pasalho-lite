@@ -14,6 +14,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { createCustomer } from "@/modules/customers/customer.service";
+import { createCreator, enrollLiteMember } from "@/modules/membership/membership.service";
 import { adjustInventory } from "@/modules/inventory/inventory.service";
 import {
   confirmCustomerOrder,
@@ -76,6 +77,8 @@ beforeAll(async () => {
       notes: "",
     })
   ).id;
+  const creator = await createCreator(owner, { code: `COD${suffix}`.toUpperCase(), name: "COD creator", phone: `97${digits}` });
+  await enrollLiteMember(owner, { customerId, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
 
   await adjustInventory(owner, {
     productId,
@@ -146,6 +149,11 @@ describe("Phase 7 COD returns and failed-delivery recovery", () => {
 
     expect(result.kind).toBe(ReturnKind.REFUND);
     expect(result.refundAmount.toFixed(2)).toBe("250.00");
+    const earned = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:CUSTOMER_ORDER:${deliveredOrderId}` } });
+    expect(earned.eligibleSpend.toFixed(2)).toBe("500.00");
+    expect(earned.amount.toFixed(2)).toBe("5.00");
+    const reversed = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-reversal:${result.id}` } });
+    expect(reversed.amount.toFixed(2)).toBe("-2.50");
     expect((await stockOnHand()).toString()).toBe("11");
 
     const payment = await prisma.payment.findUniqueOrThrow({

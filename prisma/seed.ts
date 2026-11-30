@@ -29,14 +29,14 @@ async function main() {
 
   try {
     await client.query("BEGIN");
-    await client.query(
-      `INSERT INTO "Location" (id, code, name, type, active, "createdAt", "updatedAt")
-       VALUES ($1, 'WAREHOUSE_MAIN', 'Central Warehouse', 'WAREHOUSE', TRUE, NOW(), NOW())
-       ON CONFLICT (code) DO UPDATE
-         SET name = EXCLUDED.name, type = EXCLUDED.type,
-             active = TRUE, "updatedAt" = NOW()`,
-      [randomUUID()],
-    );
+    if (env.APP_ENV === "test") {
+      await client.query(
+        `INSERT INTO "Location" (id, code, name, type, active, "createdAt", "updatedAt")
+         VALUES ($1, 'WAREHOUSE_MAIN', 'Legacy Test Warehouse', 'WAREHOUSE', TRUE, NOW(), NOW())
+         ON CONFLICT (code) DO NOTHING`,
+        [randomUUID()],
+      );
+    }
     await client.query(
       `INSERT INTO "Location" (id, code, name, type, active, "createdAt", "updatedAt")
        VALUES ($1, 'STORE_MAIN', 'Pasalho Store', 'STORE', TRUE, NOW(), NOW())
@@ -54,7 +54,7 @@ async function main() {
       [randomUUID(), env.SEED_OWNER_NAME, email, passwordHash],
     );
     await client.query("COMMIT");
-    console.log("Seeded one warehouse, one store, and the owner/admin account.");
+    console.log("Seeded the store and owner/admin account.");
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

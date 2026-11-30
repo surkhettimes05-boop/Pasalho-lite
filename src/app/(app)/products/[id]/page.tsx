@@ -102,15 +102,7 @@ export default async function ProductEditPage({
               defaultValue={product.mrp?.toFixed(2) ?? ""}
             />
           </label>
-          <label>
-            Warehouse minimum
-            <input
-              name="warehouseMinStock"
-              inputMode="decimal"
-              required
-              defaultValue={product.warehouseMinStock.toString()}
-            />
-          </label>
+          <input type="hidden" name="warehouseMinStock" value={product.warehouseMinStock.toString()} />
           <label>
             Store minimum
             <input

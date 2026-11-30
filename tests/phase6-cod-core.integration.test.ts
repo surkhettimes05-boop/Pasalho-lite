@@ -24,12 +24,6 @@ import {
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
-import {
-  createTransfer,
-  dispatchTransfer,
-  markTransferReady,
-  receiveTransfer,
-} from "@/modules/transfers/transfer.service";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 const suffix = randomUUID().slice(0, 8);
@@ -95,22 +89,6 @@ beforeAll(async () => {
     items: [{ productId, quantity: "17", unitCost: "150.00" }],
   });
 
-  const transfer = await createTransfer(warehouse, {
-    notes: "",
-    items: [{ productId, requestedQuantity: "17" }],
-  });
-  await markTransferReady(warehouse, transfer.id);
-  const sent = await dispatchTransfer(warehouse, transfer.id, {
-    idempotencyKey: `p6-core-transfer-out-${suffix}`,
-  });
-  await receiveTransfer(cashier, transfer.id, {
-    idempotencyKey: `p6-core-transfer-in-${suffix}`,
-    items: [{
-      transferItemId: sent.items[0].id,
-      receivedQuantity: "17",
-      discrepancyReason: "",
-    }],
-  });
 });
 
 afterAll(() => restorePricingMock?.());

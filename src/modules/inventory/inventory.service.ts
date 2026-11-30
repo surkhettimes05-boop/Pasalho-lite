@@ -326,6 +326,7 @@ export async function getMovementPage({
 
 export async function getRecentMovements(limit = 100) {
   return prisma.inventoryMovement.findMany({
+    where: { location: { type: "STORE" } },
     take: Math.min(Math.max(limit, 1), 250),
     orderBy: { createdAt: "desc" },
     include: {
