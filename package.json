@@ -16,6 +16,7 @@
     "test:isolated": "node scripts/test-isolated.mjs",
     "test:restore:isolated": "node scripts/test-isolated.mjs --restore",
     "test:catalog-capacity": "node scripts/test-isolated.mjs --capacity",
+    "test:concurrent-pos": "node scripts/test-isolated.mjs --concurrent-pos",
     "test:e2e:offline": "playwright test e2e/offline-pos.spec.ts",
     "test:e2e:offline-http": "node scripts/offline-http-e2e.mjs",
     "test:e2e:member": "node --conditions=react-server --import tsx scripts/member-browser-e2e.mjs",

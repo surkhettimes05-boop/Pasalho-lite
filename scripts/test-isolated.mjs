@@ -69,6 +69,8 @@ try {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
   } else if (process.argv.includes("--capacity")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/catalog-capacity-test.ts"], environment);
+  } else if (process.argv.includes("--concurrent-pos")) {
+    run(["--conditions=react-server", "--import", "tsx", "scripts/concurrent-pos-test.ts"], environment);
   } else {
     const testArgs = process.argv.slice(2).filter((argument) => argument !== "--" && argument !== "--capacity" && argument !== "--restore");
     run(["node_modules/vitest/vitest.mjs", "run", ...testArgs], environment);
