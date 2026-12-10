@@ -199,6 +199,9 @@ jobs:
           exit 1
 
   windows-desktop:
+    # Acceptance packages are certified only from the approved pilot branch.
+    # build.mjs independently enforces this source gate.
+    if: github.head_ref == 'feature/standalone-supermarket-pos' || github.ref == 'refs/heads/feature/standalone-supermarket-pos'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
