@@ -129,6 +129,9 @@ jobs:
       - name: Import 3,000 products and stress POS search at 10,000
         run: npm run test:catalog-capacity
 
+      - name: Prove concurrent POS last-unit integrity
+        run: npm run test:concurrent-pos
+
       - name: Prove backup and restore
         shell: bash
         run: |
@@ -199,6 +202,9 @@ jobs:
           exit 1
 
   windows-desktop:
+    # Acceptance packages are certified only from the approved pilot branch.
+    # build.mjs independently enforces this source gate.
+    if: github.head_ref == 'feature/standalone-supermarket-pos' || github.ref == 'refs/heads/feature/standalone-supermarket-pos'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
