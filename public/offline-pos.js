@@ -246,7 +246,7 @@
   }
   function printReceipt(payload, state) {
     const paper = $("receipt"); paper.replaceChildren();
-    paper.append(node("h2", "PASALHO · Sales receipt"), node("p", snapshot.storeName), node("p", payload.receiptNumber), node("p", `Transaction ${payload.transactionId}`), node("p", date(payload.createdAt)), node("p", `Cashier ${snapshot.cashierName}`));
+    paper.append(node("h2", "PASALHO · Sales receipt"), node("p", "Not an official tax invoice"), node("p", snapshot.storeName), node("p", payload.receiptNumber), node("p", `Transaction ${payload.transactionId}`), node("p", date(payload.createdAt)), node("p", `Cashier ${snapshot.cashierName}`));
     for (const item of payload.items) {
       const product = snapshot.products.find((candidate) => candidate.productId === item.productId);
       const line = node("div", undefined, "row"); line.append(node("span", `${product?.name || item.productId} · ${item.quantity} × ${money(item.priceCents)}`), node("strong", money(item.lineTotalCents))); paper.append(line);
