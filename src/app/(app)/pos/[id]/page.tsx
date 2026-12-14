@@ -89,6 +89,7 @@ export default async function PosReceiptPage({
         <div className="receipt-brand">
           <p className="eyebrow">Pasalho</p>
           <h2>Sales Receipt</h2>
+          <p>Not an official tax invoice</p>
           <p>{sale.storeLocation.name}</p>
         </div>
 
