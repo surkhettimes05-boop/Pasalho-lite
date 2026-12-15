@@ -15,7 +15,8 @@ const branch = process.env.GITHUB_HEAD_REF
   || git('rev-parse', '--abbrev-ref', 'HEAD');
 const pullRequestBuild = process.env.GITHUB_ACTIONS === 'true'
   && process.env.GITHUB_EVENT_NAME === 'pull_request'
-  && branch === process.env.GITHUB_HEAD_REF;
+  && branch === 'draft/ird-bill-series-review'
+  && process.env.GITHUB_HEAD_REF === branch;
 if (branch !== 'feature/standalone-supermarket-pos' && !pullRequestBuild) {
   throw new Error(`Refusing pilot packaging from branch ${branch}.`);
 }

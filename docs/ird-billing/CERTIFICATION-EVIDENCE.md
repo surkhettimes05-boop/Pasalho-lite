@@ -26,6 +26,19 @@ The four scripts must run in one fresh database session. Tables and view are tem
 
 This is not integrated with POS checkout, inventory, payments, offline mode, or an official invoice renderer. The reviewed prototype uses one database session: independently verify locking, isolation, replay and reconciliation after wiring to shared production-style PostgreSQL. Keep official issuer disabled throughout staging and do not represent the current receipt as an official bill.
 
+## Desktop dependency review
+
+The Windows CI audit previously failed on `cross-spawn` 7.0.6 (critical) and
+`tar` 7.5.23 (high). The desktop package now overrides those transitive
+dependencies to `cross-spawn` 7.1.2 and `tar` 8.1.9. A clean npm install and
+`npm audit --prefix desktop --audit-level=high` pass. The remaining six
+moderate findings are in Squirrel's `electron-winstaller` dependency chain:
+`@electron/asar` 3.x → `glob` 7.x and `temp` → `rimraf` 2.x → `glob` 7.x.
+The installed Electron Forge 8.0.1 maker uses the latest published
+`electron-winstaller` 5.4.4; npm's suggested downgrade to Forge 7.3.0 is
+incompatible with this pilot baseline. Review a maintained installer path
+before release rather than forcing a downgrade or suppressing the audit.
+
 ## Filing packet to prepare after the technical checks
 
 1. For **software listing**: exact release/version, producer identity and responsibilities, user and operations manuals, architecture/data and hosting diagrams, security test report from an acceptable assessor, sample outputs and demonstration evidence, plus the current listing form and declaration.
