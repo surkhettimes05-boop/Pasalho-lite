@@ -1,3 +1,4 @@
+import Image from "next/image";
 import type { ReactNode } from "react";
 import { Role } from "@/generated/prisma/client";
 import { logoutAction } from "@/app/(app)/actions";
@@ -10,7 +11,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
   const owner = user.role === Role.OWNER_ADMIN;
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="sidebar-brand"><span className="brand-mark">P</span><div><strong>Pasalho</strong><small>Store operations</small></div></div>
+      <div className="sidebar-brand"><Image src="/pasalho.png" alt="" width={40} height={40} /><div><strong>Pasalho</strong><small>Store operations</small></div></div>
       <nav aria-label="Primary navigation">
         <span className="nav-group-label">Operations</span>
         <SideNavLink href="/">Dashboard</SideNavLink>
