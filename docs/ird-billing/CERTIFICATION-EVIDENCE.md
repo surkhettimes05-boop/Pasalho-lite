@@ -39,6 +39,17 @@ The installed Electron Forge 8.0.1 maker uses the latest published
 incompatible with this pilot baseline. Review a maintained installer path
 before release rather than forcing a downgrade or suppressing the audit.
 
+The root application's CI production dependency audit (`npm audit --omit=dev
+--audit-level=high`) reports zero vulnerabilities. Its full audit still
+reports a **critical development dependency** finding in `cross-spawn`
+7.0.0–7.1.0 (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, and
+`GHSA-w3gc-668g-rf8f`) and a low finding in `minimatch` 11.0.6–11.0.9
+(`GHSA-3924-r96c-gp9w`) beneath `@typescript-eslint/typescript-estree`.
+These are separate from the patched desktop dependency tree. Review and
+update the root lockfile compatibly before release; the CI report suggests
+`npm audit fix` without `--force`, but that change has not been verified in
+this Stage 3A branch.
+
 ## Filing packet to prepare after the technical checks
 
 1. For **software listing**: exact release/version, producer identity and responsibilities, user and operations manuals, architecture/data and hosting diagrams, security test report from an acceptable assessor, sample outputs and demonstration evidence, plus the current listing form and declaration.
