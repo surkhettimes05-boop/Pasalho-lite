@@ -41,12 +41,12 @@ Use separate PostgreSQL logins in the same database:
    for test data before enabling the gate.
 3. Reapply the grants after future migrations or a restore performed with
    `--no-privileges`, then verify them with
-   `APP_ENV=test node scripts/test-fiscal-runtime-permissions.mjs` on a
-   disposable local database. Keep migration credentials out of the app
+   `APP_ENV=test node scripts/test-fiscal-runtime-permissions.mjs` with a
+   loopback migration login that can create disposable databases. Keep migration credentials out of the app
    process and source control.
 
-The role test creates and removes a temporary login and runs the POS
-integration suite through that restricted login. The historical upgrade test
+The role test creates and removes its own database and temporary login, then
+runs the POS integration suite through that restricted login. The historical upgrade test
 applies the new migration over a pre-existing sale in a disposable database,
 checks nine business tables byte-for-byte as JSON, and proves no backfill.
 The existing backup/restore verification now compares all three fiscal tables

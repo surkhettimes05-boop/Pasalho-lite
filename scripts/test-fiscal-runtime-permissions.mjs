@@ -3,23 +3,47 @@ import { spawnSync } from 'node:child_process';
 import pg from 'pg';
 
 if (process.env.APP_ENV !== 'test' || !process.env.DATABASE_URL) {
-  throw new Error('Run against a migrated test database with APP_ENV=test and DATABASE_URL.');
+  throw new Error('Run with APP_ENV=test and a local migration-capable DATABASE_URL.');
 }
-const migrationUrl = new URL(process.env.DATABASE_URL);
-if (!['127.0.0.1', 'localhost', '::1'].includes(migrationUrl.hostname)) {
+const sourceUrl = new URL(process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL);
+if (!['127.0.0.1', 'localhost', '::1'].includes(sourceUrl.hostname)) {
   throw new Error('Fiscal role test requires loopback PostgreSQL.');
 }
+const databaseName = `fiscal_role_${randomBytes(5).toString('hex')}`;
+const migrationUrl = new URL(sourceUrl);
+migrationUrl.pathname = `/${databaseName}`;
+const controllerUrl = new URL(sourceUrl);
+controllerUrl.pathname = '/postgres';
 const role = `fiscal_runtime_${randomBytes(6).toString('hex')}`;
 const password = randomBytes(24).toString('hex');
 const runtimeUrl = new URL(migrationUrl);
 runtimeUrl.username = role;
 runtimeUrl.password = password;
+const controller = new pg.Client({ connectionString: controllerUrl.toString() });
 const admin = new pg.Client({ connectionString: migrationUrl.toString() });
-let created = false;
-await admin.connect();
+let databaseCreated = false;
+let roleCreated = false;
+let adminConnected = false;
+await controller.connect();
 try {
+  await controller.query(`CREATE DATABASE "${databaseName}"`);
+  databaseCreated = true;
+  const fixtureEnv = {
+    ...process.env,
+    DATABASE_URL: migrationUrl.toString(),
+    MIGRATION_DATABASE_URL: migrationUrl.toString(),
+  };
+  for (const args of [
+    ['node_modules/prisma/build/index.js', 'migrate', 'deploy'],
+    ['--import', 'tsx', 'prisma/seed.ts'],
+  ]) {
+    const fixture = spawnSync(process.execPath, args, { stdio: 'inherit', env: fixtureEnv });
+    if (fixture.status !== 0) throw new Error(`Fiscal role fixture failed: ${args.join(' ')}`);
+  }
+  await admin.connect();
+  adminConnected = true;
   await admin.query(`CREATE ROLE "${role}" LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`);
-  created = true;
+  roleCreated = true;
   const result = spawnSync(process.execPath, ['scripts/configure-fiscal-runtime-role.mjs'], {
     stdio: 'inherit',
     env: {
@@ -75,9 +99,11 @@ try {
     await runtime.end();
   }
 } finally {
-  if (created) {
+  if (roleCreated) {
     await admin.query(`DROP OWNED BY "${role}"`);
     await admin.query(`DROP ROLE "${role}"`);
   }
-  await admin.end();
+  if (adminConnected) await admin.end();
+  if (databaseCreated) await controller.query(`DROP DATABASE "${databaseName}" WITH (FORCE)`);
+  await controller.end();
 }
