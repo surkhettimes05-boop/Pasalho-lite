@@ -25,6 +25,9 @@ const tables = [
   "LoyaltyAccount",
   "LoyaltyTransaction",
   "Sale",
+  "FiscalSeries",
+  "FiscalInvoice",
+  "FiscalInvoiceItem",
   "Payment",
   "CustomerOrder",
   "InventoryReservation",
@@ -58,7 +61,10 @@ async function snapshot(connectionString: string) {
         COALESCE((SELECT SUM("pointBalance") FROM "LoyaltyAccount"), 0)::text AS loyalty_points,
         COALESCE((SELECT SUM("expectedCash") FROM "DailyClose"), 0)::text AS close_expected,
         COALESCE((SELECT COUNT(*) FROM "Customer" WHERE "membershipNumber" IS NOT NULL), 0)::text AS members,
-        COALESCE((SELECT SUM("amount") FROM "CreatorCommissionEntry"), 0)::text AS creator_commission_balance
+        COALESCE((SELECT SUM("amount") FROM "CreatorCommissionEntry"), 0)::text AS creator_commission_balance,
+        COALESCE((SELECT SUM("lastNumber") FROM "FiscalSeries"), 0)::text AS fiscal_last_number,
+        COALESCE((SELECT SUM("total") FROM "FiscalInvoice"), 0)::text AS fiscal_review_total,
+        COALESCE((SELECT SUM("lineTotal") FROM "FiscalInvoiceItem"), 0)::text AS fiscal_review_line_total
     `);
 
     return { counts, integrity: integrity.rows[0] };

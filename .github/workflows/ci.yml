@@ -71,6 +71,12 @@ jobs:
       - name: Seed Phase 0 operating data
         run: npm run db:seed
 
+      - name: Verify separated fiscal runtime permissions and POS capture
+        run: node scripts/test-fiscal-runtime-permissions.mjs
+
+      - name: Verify historical sale preservation through fiscal migration
+        run: node scripts/test-fiscal-historical-upgrade.mjs
+
       - name: Verify production seed is blocked
         shell: bash
         run: |

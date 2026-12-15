@@ -33,7 +33,7 @@ try {
   await admin.query(`CREATE DATABASE "${name}"`);
   const target = new URL(source);
   target.pathname = `/${name}`;
-  const environment = { ...process.env, DATABASE_URL: target.toString() };
+  const environment = { ...process.env, DATABASE_URL: target.toString(), MIGRATION_DATABASE_URL: target.toString() };
   run(["node_modules/prisma/build/index.js", "migrate", "deploy"], environment);
   run(["--import", "tsx", "prisma/seed.ts"], environment);
   if (process.argv.includes("--restore")) {
@@ -64,6 +64,7 @@ try {
     run(["node_modules/prisma/build/index.js", "migrate", "deploy"], {
       ...environment,
       DATABASE_URL: restored.toString(),
+      MIGRATION_DATABASE_URL: restored.toString(),
     });
   } else if (process.argv.includes("--canonical")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);

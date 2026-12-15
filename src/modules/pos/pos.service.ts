@@ -14,6 +14,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { recordCreatorEarn } from "@/modules/creator-commission/commission.service";
+import { captureFiscalReviewInvoice, fiscalReviewSeriesKey } from "@/modules/fiscal/fiscal-review.service";
 import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   applyEligibleSpend,
@@ -169,6 +170,7 @@ async function finalizeSaleTransaction(
   actor: SessionUser,
   parsed: FinalizeSaleInput,
   pricingQuote: PricingQuotePayload,
+  reviewSeriesKey: string | null,
 ) {
   return prisma.$transaction(
     async (tx) => {
@@ -385,6 +387,10 @@ async function finalizeSaleTransaction(
         },
       });
 
+      if (reviewSeriesKey) {
+        await captureFiscalReviewInvoice(tx, sale, parsed.paymentMethod, actor.id, reviewSeriesKey);
+      }
+
       for (const item of preparedItems) {
         await recordPhysicalInventoryMovement(tx, {
           productId: item.productId,
@@ -454,6 +460,7 @@ export async function finalizeSale(
 ) {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = finalizeSaleInputSchema.parse(input);
+  const reviewSeriesKey = fiscalReviewSeriesKey();
 
   const replay = await returnReplayOrConflict(parsed);
 
@@ -478,7 +485,7 @@ export async function finalizeSale(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      return await finalizeSaleTransaction(actor, parsed, pricingQuote);
+      return await finalizeSaleTransaction(actor, parsed, pricingQuote, reviewSeriesKey);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

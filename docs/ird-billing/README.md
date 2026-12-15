@@ -2,9 +2,60 @@
 
 One checkout, one official invoice per sale is the target. This branch does not issue an official invoice or connect to CBMS. The existing POS and OFF references are internal transaction identifiers and remain unchanged. Both currently printable receipts are marked as not official tax invoices, including after offline sync.
 
+## Stage 3A persistent foundation
+
+The additive migration `20261216010000_fiscal_review_foundation` creates
+`FiscalSeries`, `FiscalInvoice`, and `FiscalInvoiceItem`. It does not alter or
+backfill existing sales. The invoice and line tables retain the finalized POS
+price, discount, payment, actor, and product snapshots. Database triggers
+reject update, delete, and truncate; they validate every inserted invoice
+against its sale and payment, every line against its sale line, and require
+complete lines at commit. A series row lock allocates a generic internal
+number in the POS transaction. The key is explicitly configured by the test
+operator; no fiscal-year reset, bill format, tax rule, or statutory meaning is
+assigned. `recordStatus` is always `REVIEW_ONLY`.
+
+Online POS writes the review snapshot in the same serializable transaction as
+sale, payment, stock movement, loyalty, and commission only when
+`FISCAL_FOUNDATION_ENABLED=true`, `APP_ENV=test` or `staging`, and
+`FISCAL_REVIEW_SERIES_KEY` names an existing series for `STORE_MAIN`. The gate
+defaults to `false` and throws in production. Offline POS, COD, returns,
+receipt rendering, and official issuance remain outside this foundation.
+When the gate is off, checkout retains its current behavior. A replay of an
+older sale is returned as recorded; it never backfills a review invoice.
+
+### Database roles for test or staging
+
+Use separate PostgreSQL logins in the same database:
+
+1. A migration owner with DDL rights applies Prisma migrations through
+   `MIGRATION_DATABASE_URL`. The application uses `DATABASE_URL` only.
+2. A database administrator creates a distinct unprivileged runtime LOGIN and
+   supplies its URL as `DATABASE_URL`. Run
+   `node scripts/configure-fiscal-runtime-role.mjs` with both URLs set after
+   migrations. The script verifies the two logins and grants ordinary app DML
+   while denying schema creation, Prisma migration writes, fiscal series
+   changes, and fiscal invoice or line updates/deletes. Only SELECT/INSERT is
+   granted on the evidence tables; the trusted insert trigger changes the
+   series counter. Provision an explicit series row with the migration login
+   for test data before enabling the gate.
+3. Reapply the grants after future migrations or a restore performed with
+   `--no-privileges`, then verify them with
+   `APP_ENV=test node scripts/test-fiscal-runtime-permissions.mjs` on a
+   disposable local database. Keep migration credentials out of the app
+   process and source control.
+
+The role test creates and removes a temporary login and runs the POS
+integration suite through that restricted login. The historical upgrade test
+applies the new migration over a pre-existing sale in a disposable database,
+checks nine business tables byte-for-byte as JSON, and proves no backfill.
+The existing backup/restore verification now compares all three fiscal tables
+and their monetary totals. The restored evidence triggers must remain active;
+database owners still require controlled operational access.
+
 ## Sequential numbering proof
 
-The SQL in this directory is deliberately not a Prisma migration. It creates session-only structures and does not integrate with checkout. It tests allocation from 1 per explicitly configured series, replaying the same number for a sale, rejecting another series for that sale, and rolling back allocation with checkout. The eventual server implementation must atomically record the immutable fiscal invoice alongside the sale, return the saved invoice on retries, and reprint it without allocating a number. It must reject or retry conflicting concurrent writes correctly under the deployed transaction isolation. Do not run the proof on a live database.
+The earlier SQL proof in this directory is deliberately not a Prisma migration. It creates session-only structures and does not integrate with checkout. It tests allocation from 1 per explicitly configured series, replaying the same number for a sale, rejecting another series for that sale, and rolling back allocation with checkout. The persistent review foundation above adds the POS transaction and database constraints; it still cannot issue or reprint an official fiscal invoice. Do not run the proof on a live database.
 
 To run with PostgreSQL: from the repository root, use a fresh disposable database and run `psql -X -v ON_ERROR_STOP=1 -f docs/ird-billing/bill-series.sql -f docs/ird-billing/bill-series.test.sql`. Set the connection independently to that disposable database. The proof has no production objects or customer data. A shared-database concurrency integration test and physical cashier/printer testing remain required before release.
 
@@ -13,8 +64,8 @@ For the separate shared PostgreSQL concurrency proof, set `APP_ENV=test` and
 `node --test docs/ird-billing/bill-series.concurrency.test.mjs`. It creates a
 random review schema and removes it after testing. Independent connections
 exercise two cashiers on one series, a simultaneous other-series allocation,
-concurrent replay, and rollback without a numbering gap. This remains a
-review-only prototype, not checkout integration or fiscal approval.
+concurrent replay, and rollback without a numbering gap. It remains an
+independent review-only prototype, not fiscal approval.
 
 ## Questions for IRD Surkhet
 
