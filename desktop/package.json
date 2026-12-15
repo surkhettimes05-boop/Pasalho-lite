@@ -15,5 +15,9 @@
     "@electron-forge/cli": "8.0.1",
     "@electron-forge/maker-squirrel": "8.0.1",
     "electron": "45.4.1"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.9"
   }
 }

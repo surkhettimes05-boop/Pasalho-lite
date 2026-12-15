@@ -8,6 +8,14 @@ The SQL in this directory is deliberately not a Prisma migration. It creates ses
 
 To run with PostgreSQL: from the repository root, use a fresh disposable database and run `psql -X -v ON_ERROR_STOP=1 -f docs/ird-billing/bill-series.sql -f docs/ird-billing/bill-series.test.sql`. Set the connection independently to that disposable database. The proof has no production objects or customer data. A shared-database concurrency integration test and physical cashier/printer testing remain required before release.
 
+For the separate shared PostgreSQL concurrency proof, set `APP_ENV=test` and
+`FISCAL_TEST_DATABASE_URL` to a loopback test database, then run
+`node --test docs/ird-billing/bill-series.concurrency.test.mjs`. It creates a
+random review schema and removes it after testing. Independent connections
+exercise two cashiers on one series, a simultaneous other-series allocation,
+concurrent replay, and rollback without a numbering gap. This remains a
+review-only prototype, not checkout integration or fiscal approval.
+
 ## Questions for IRD Surkhet
 
 - What invoice format/fields and numbering series apply to PASALHO's actual registration, and how should the series reset under the Nepali fiscal calendar?
