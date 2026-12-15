@@ -17,6 +17,8 @@ The four scripts must run in one fresh database session. Tables and view are tem
 | Evidence | Demonstrated | Still needed before filing |
 |---|---|---|
 | Sale issuance | The persistent review-only snapshot joins online POS finalization under a default-off test/staging gate. Shared PostgreSQL tests cover concurrent cashiers, replay and rollback without gaps. | Obtain the exact approved outlet/fiscal-year series, seller identity and prescribed invoice profile before any official issuance. Verify fiscal-year rollover. |
+| VAT review arithmetic | Synthetic, effective-dated rates and evidence-backed SKU classifications produce immutable inclusive-price, discount-aware line and invoice tax snapshots. Unclassified SKUs cannot enter review capture. Partial and full sale returns create proportional, immutable tax adjustments. | Confirm statutory SKU classifications, actual effective rates, prescribed rounding, discount and return treatment, and invoice fields with IRD. No tax calculation is applied to ordinary POS, COD or offline transactions. |
+| Purchase tax evidence | Supplier registration and purchase invoice number/date are stored. Owner/Admin may flag individual purchase lines as input-VAT-eligible only with invoice evidence. | Verify supplier registration and legal input-credit eligibility per line; reconcile to source documents before claiming any input VAT. The flag is not a tax credit or filing. |
 | Original and reprints | Same sale/bill number; records the operator, time and logical print events; retries do not increment the counter | Confirm first-copy and reprint wording/counting. Test supported printing and PDF entry points, failures and reconciliation. A recorded print-request ID is not proof that a printer physically delivered a copy. |
 | Returns | Records a linked gross credit, rejects credits beyond original gross and conflicting retries; no rewrite of original | Confirm correction/cancellation and credit/debit note formats, note numbering, per-line quantity and tax handling, and original-bill references. This prototype does not calculate tax. |
 | Record protection | Persistent triggers reject edits, deletion and truncation of review invoices and lines. A separate runtime login was tested with SELECT/INSERT-only evidence access; migrations use a distinct login. Historical upgrade and backup restore tests preserve rows and totals. | Provision and audit actual deployment roles, retention and restore procedures. Database owners still need controlled operational procedures; triggers are not tamper-proof against privileged admins. |
@@ -39,16 +41,16 @@ The installed Electron Forge 8.0.1 maker uses the latest published
 incompatible with this pilot baseline. Review a maintained installer path
 before release rather than forcing a downgrade or suppressing the audit.
 
-The root application's CI production dependency audit (`npm audit --omit=dev
---audit-level=high`) reports zero vulnerabilities. Its full audit still
-reports a **critical development dependency** finding in `cross-spawn`
-7.0.0–7.1.0 (`GHSA-ghv9-86vm-4v8m`, `GHSA-m6qr-m48x-3xhh`, and
-`GHSA-w3gc-668g-rf8f`) and a low finding in `minimatch` 11.0.6–11.0.9
-(`GHSA-3924-r96c-gp9w`) beneath `@typescript-eslint/typescript-estree`.
-These are separate from the patched desktop dependency tree. Review and
-update the root lockfile compatibly before release; the CI report suggests
-`npm audit fix` without `--force`, but that change has not been verified in
-this Stage 3A branch.
+The root application's critical development dependency finding came from
+`cross-spawn` 7.0.6 under `eslint` and Prisma's `foreground-child`, not from
+the production dependency set. The low `minimatch` 11.0.9 finding came from
+`@typescript-eslint/typescript-estree`. The Stage 3B root override selects
+compatible patched `cross-spawn` 7.1.2 and the nested `minimatch` 11.0.10.
+The npm lockfile was regenerated, a clean install completed, and the full
+`npm audit --audit-level=high` reports **zero vulnerabilities** locally.
+The production audit gate remains in CI, and CI now also fails on high or
+critical findings in the full root dependency tree. No forced upgrade or
+audit suppression was used. The six moderate Squirrel findings above remain.
 
 ## Filing packet to prepare after the technical checks
 

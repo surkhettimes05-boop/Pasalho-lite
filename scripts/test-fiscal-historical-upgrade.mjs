@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,11 +19,22 @@ targetUrl.pathname = `/${databaseName}`;
 const admin = new pg.Client({ connectionString: adminUrl.toString() });
 const target = new pg.Client({ connectionString: targetUrl.toString() });
 const migrationDirectory = 'prisma/migrations';
-const newMigration = '20261216010000_fiscal_review_foundation';
+const stage3aMigration = '20261216010000_fiscal_review_foundation';
+const newMigration = '20261217010000_fiscal_tax_review';
 const historyTables = [
   'Sale', 'SaleItem', 'Payment', 'InventoryMovement', 'StockBalance',
   'LoyaltyTransaction', 'CustomerOrder', 'Return', 'DailyClose',
+  'Product', 'Supplier', 'PurchaseReceipt', 'PurchaseReceiptItem',
+  'FiscalSeries', 'FiscalInvoice', 'FiscalInvoiceItem',
 ];
+const addedColumns = {
+  Product: ['taxClassification', 'taxClassificationEvidence'],
+  Supplier: ['taxRegistrationNumber'],
+  PurchaseReceipt: ['inputVatEligibility', 'supplierTaxInvoiceDate', 'supplierTaxInvoiceNumber', 'supplierTaxRegistrationSnapshot'],
+  PurchaseReceiptItem: ['inputVatEligibility'],
+  FiscalInvoice: ['taxAmount', 'taxBase'],
+  FiscalInvoiceItem: ['taxAmount', 'taxBase', 'taxClassification', 'taxRatePercent', 'taxRateVersionId'],
+};
 
 function run(args, env) {
   const result = spawnSync(process.execPath, args, { stdio: 'inherit', env });
@@ -33,10 +44,11 @@ function run(args, env) {
 async function snapshot(client, tables) {
   const result = {};
   for (const table of tables) {
-    const { rows: [{ contents }] } = await client.query(
-      `SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id), '[]'::jsonb)::text AS contents FROM "${table}" t`,
-    );
-    result[table] = contents;
+    const { rows } = await client.query(`SELECT to_jsonb(t) AS data FROM "${table}" t ORDER BY t.id`);
+    result[table] = rows.map(({ data }) => {
+      for (const field of addedColumns[table] ?? []) delete data[field];
+      return data;
+    });
   }
   return result;
 }
@@ -48,7 +60,7 @@ try {
   created = true;
   await target.connect();
   const migrations = (await readdir(migrationDirectory, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && entry.name !== newMigration)
+    .filter((entry) => entry.isDirectory() && entry.name < stage3aMigration)
     .map((entry) => entry.name).sort();
   for (const name of migrations) {
     const sql = await readFile(join(migrationDirectory, name, 'migration.sql'), 'utf8');
@@ -62,17 +74,52 @@ try {
   };
   run(['--import', 'tsx', 'prisma/seed.ts'], fixtureEnv);
   run(['--conditions=react-server', '--import', 'tsx', 'scripts/fiscal-upgrade-fixture.ts'], fixtureEnv);
-  const before = await snapshot(target, historyTables);
-  if (JSON.parse(before.Sale).length !== 1) throw new Error('Historical fixture sale missing.');
-
-  await target.query(await readFile(join(migrationDirectory, newMigration, 'migration.sql'), 'utf8'));
-  const after = await snapshot(target, historyTables);
-  if (JSON.stringify(after) !== JSON.stringify(before)) {
-    throw new Error('Fiscal migration changed historical transaction or balance rows.');
+  const beforeStage3a = await snapshot(target, historyTables.slice(0, 13));
+  if (beforeStage3a.Sale.length !== 1) throw new Error('Historical fixture sale missing.');
+  await target.query(await readFile(join(migrationDirectory, stage3aMigration, 'migration.sql'), 'utf8'));
+  const afterStage3a = await snapshot(target, historyTables.slice(0, 13));
+  if (JSON.stringify(afterStage3a) !== JSON.stringify(beforeStage3a)) {
+    throw new Error('Stage 3A migration changed historical transaction or balance rows.');
   }
   const { rows: [{ invoices }] } = await target.query('SELECT count(*)::int AS invoices FROM "FiscalInvoice"');
   if (invoices !== 0) throw new Error('Fiscal migration backfilled a historical sale.');
-  console.log(`Historical fiscal upgrade preserved ${historyTables.length} business tables and did not backfill the sale.`);
+
+  const { rows: [sale] } = await target.query('SELECT * FROM "Sale" LIMIT 1');
+  const { rows: [payment] } = await target.query('SELECT * FROM "Payment" WHERE "sourceType" = \'SALE\' AND "sourceId" = $1', [sale.id]);
+  const { rows: [line] } = await target.query('SELECT * FROM "SaleItem" WHERE "saleId" = $1', [sale.id]);
+  const seriesId = randomUUID();
+  const invoiceId = randomUUID();
+  await target.query('BEGIN');
+  try {
+    await target.query('INSERT INTO "FiscalSeries"("id", "seriesKey", "storeLocationId") VALUES ($1, $2, $3)', [seriesId, `legacy-${databaseName}`, sale.storeLocationId]);
+    await target.query(`INSERT INTO "FiscalInvoice"("id", "saleId", "seriesId", "internalNumber", "currency",
+      "subtotal", "discountTotal", "total", "paymentMethod", "saleFinalizedAt", "capturedByUserId")
+      VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10)`,
+      [invoiceId, sale.id, seriesId, sale.currency, sale.subtotal, sale.discountTotal,
+        sale.total, payment.method, sale.finalizedAt, sale.finalizedByUserId]);
+    await target.query(`INSERT INTO "FiscalInvoiceItem"("id", "invoiceId", "saleItemId", "skuSnapshot",
+      "productNameSnapshot", "quantity", "regularUnitPrice", "appliedUnitPrice", "discountAmount", "lineTotal")
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [randomUUID(), invoiceId, line.id, line.skuSnapshot, line.productNameSnapshot, line.quantity,
+        line.regularUnitPrice ?? line.unitPrice, line.appliedUnitPrice ?? line.unitPrice,
+        line.discountAmount, Number(line.lineTotal) - Number(line.discountAmount)]);
+    await target.query('COMMIT');
+  } catch (error) {
+    await target.query('ROLLBACK');
+    throw error;
+  }
+  const before = await snapshot(target, historyTables);
+  await target.query(await readFile(join(migrationDirectory, newMigration, 'migration.sql'), 'utf8'));
+  const after = await snapshot(target, historyTables);
+  if (JSON.stringify(after) !== JSON.stringify(before)) {
+    throw new Error('Stage 3B migration changed historical business or review rows.');
+  }
+  const { rows: [classification] } = await target.query('SELECT "taxClassification" FROM "Product" WHERE "id" = $1', [line.productId]);
+  const { rows: [legacyInvoice] } = await target.query('SELECT "taxBase", "taxAmount" FROM "FiscalInvoice" WHERE "id" = $1', [invoiceId]);
+  if (classification.taxClassification !== 'UNCLASSIFIED' || legacyInvoice.taxBase !== null || legacyInvoice.taxAmount !== null) {
+    throw new Error('Historical product or review invoice was silently classified or taxed.');
+  }
+  console.log(`Historical fiscal upgrades preserved ${historyTables.length} tables, left the SKU UNCLASSIFIED, and did not backfill tax.`);
 } finally {
   if (created) {
     await target.end().catch(() => {});

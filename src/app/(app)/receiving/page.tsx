@@ -44,7 +44,7 @@ export default async function ReceivingPage({
     page?: string;
   }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
+  const user = await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
   const params = await searchParams;
   const currentPage = pageNumber(params.page);
 
@@ -127,6 +127,10 @@ export default async function ReceivingPage({
               Notes
               <input name="notes" placeholder="Optional" />
             </label>
+            <label className="span-2">
+              Supplier tax registration (unverified)
+              <input name="taxRegistrationNumber" maxLength={80} placeholder="Optional review evidence" />
+            </label>
             <div className="form-actions span-2">
               <button className="secondary-light-button" type="submit">
                 Add supplier
@@ -161,6 +165,7 @@ export default async function ReceivingPage({
             }))}
             idempotencyKey={randomUUID()}
             action={postReceiptAction}
+            canReviewInputVat={user.role === Role.OWNER_ADMIN}
           />
         )}
       </section>

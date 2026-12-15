@@ -16,6 +16,8 @@ const tables = [
   "StockBalance",
   "InventoryMovement",
   "PurchaseReceipt",
+  "PurchaseReceiptItem",
+  "Supplier",
   "Transfer",
   "Customer",
   "Creator",
@@ -28,6 +30,8 @@ const tables = [
   "FiscalSeries",
   "FiscalInvoice",
   "FiscalInvoiceItem",
+  "TaxRateVersion",
+  "FiscalTaxReturnAdjustment",
   "Payment",
   "CustomerOrder",
   "InventoryReservation",
@@ -65,6 +69,11 @@ async function snapshot(connectionString: string) {
         COALESCE((SELECT SUM("lastNumber") FROM "FiscalSeries"), 0)::text AS fiscal_last_number,
         COALESCE((SELECT SUM("total") FROM "FiscalInvoice"), 0)::text AS fiscal_review_total,
         COALESCE((SELECT SUM("lineTotal") FROM "FiscalInvoiceItem"), 0)::text AS fiscal_review_line_total
+        ,COALESCE((SELECT SUM("taxAmount") FROM "FiscalInvoice"), 0)::text AS fiscal_tax_total
+        ,COALESCE((SELECT SUM("taxAmount") FROM "FiscalInvoiceItem"), 0)::text AS fiscal_line_tax_total
+        ,COALESCE((SELECT SUM("taxAmountAdjustment") FROM "FiscalTaxReturnAdjustment"), 0)::text AS fiscal_return_tax_total
+        ,(SELECT COUNT(*)::text FROM "Product" WHERE "taxClassification" = 'UNCLASSIFIED') AS unclassified_products
+        ,(SELECT COUNT(*)::text FROM "PurchaseReceiptItem" WHERE "inputVatEligibility" = 'ELIGIBLE') AS eligible_purchase_lines
     `);
 
     return { counts, integrity: integrity.rows[0] };

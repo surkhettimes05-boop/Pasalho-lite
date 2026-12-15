@@ -1,5 +1,6 @@
 import {
   InventoryMovementType,
+  InputVatEligibility,
   LocationType,
   Prisma,
   PurchaseReceiptStatus,
@@ -13,6 +14,7 @@ import { applyInboundAverageUnitCost, recordPhysicalInventoryMovement } from "@/
 import {
   postReceiptInputSchema,
   type PostReceiptInput,
+  type ParsedPostReceiptInput,
 } from "@/modules/receiving/receipt.schemas";
 
 function toComparableItems(
@@ -20,6 +22,7 @@ function toComparableItems(
     productId: string;
     quantity: Prisma.Decimal | string;
     unitCost: Prisma.Decimal | string;
+    inputVatEligibility: InputVatEligibility;
   }>,
 ) {
   return items
@@ -33,6 +36,7 @@ function toComparableItems(
         item.unitCost instanceof Prisma.Decimal
           ? item.unitCost.toFixed(2)
           : new Prisma.Decimal(item.unitCost).toFixed(2),
+      inputVatEligibility: item.inputVatEligibility,
     }))
     .sort((a, b) => a.productId.localeCompare(b.productId));
 }
@@ -41,18 +45,25 @@ function sameReceiptCommand(
   existing: {
     supplierId: string | null;
     supplierReference: string | null;
+    supplierTaxInvoiceNumber: string | null;
+    supplierTaxInvoiceDate: Date | null;
+    inputVatEligibility: InputVatEligibility;
     notes: string | null;
     items: Array<{
       productId: string;
       quantity: Prisma.Decimal;
       unitCost: Prisma.Decimal;
+      inputVatEligibility: InputVatEligibility;
     }>;
   },
-  parsed: PostReceiptInput,
+  parsed: ParsedPostReceiptInput,
 ) {
   if (
     existing.supplierId !== parsed.supplierId ||
     existing.supplierReference !== parsed.supplierReference ||
+    existing.supplierTaxInvoiceNumber !== parsed.supplierTaxInvoiceNumber ||
+    existing.supplierTaxInvoiceDate?.toISOString() !== parsed.supplierTaxInvoiceDate?.toISOString() ||
+    existing.inputVatEligibility !== receiptEligibility(parsed.items) ||
     existing.notes !== parsed.notes
   ) {
     return false;
@@ -62,6 +73,13 @@ function sameReceiptCommand(
     JSON.stringify(toComparableItems(existing.items)) ===
     JSON.stringify(toComparableItems(parsed.items))
   );
+}
+
+function receiptEligibility(items: ParsedPostReceiptInput["items"]): InputVatEligibility {
+  const statuses = new Set(items.map((item) => item.inputVatEligibility));
+  if (statuses.size === 1) return items[0].inputVatEligibility;
+  return statuses.has(InputVatEligibility.ELIGIBLE)
+    ? InputVatEligibility.MIXED : InputVatEligibility.UNREVIEWED;
 }
 
 function buildReceiptNumber(now: Date) {
@@ -119,6 +137,14 @@ export async function postPurchaseReceipt(
             "Active supplier not found.",
           );
         }
+        if (parsed.items.some((item) => item.inputVatEligibility === InputVatEligibility.MIXED)) {
+          throw new BusinessError("INVALID_INPUT_VAT_ELIGIBILITY", "MIXED is only a receipt summary.");
+        }
+        if (parsed.items.some((item) => item.inputVatEligibility === InputVatEligibility.ELIGIBLE) &&
+            (actor.role !== Role.OWNER_ADMIN || !supplier.taxRegistrationNumber ||
+             !parsed.supplierTaxInvoiceNumber || !parsed.supplierTaxInvoiceDate)) {
+          throw new BusinessError("INPUT_VAT_EVIDENCE_REQUIRED", "Only an owner can mark input VAT eligible with supplier and invoice evidence.");
+        }
 
         const store = await tx.location.findFirst({
           where: {
@@ -159,6 +185,10 @@ export async function postPurchaseReceipt(
             receiptNumber: buildReceiptNumber(now),
             supplierId: parsed.supplierId,
             supplierReference: parsed.supplierReference,
+            supplierTaxInvoiceNumber: parsed.supplierTaxInvoiceNumber,
+            supplierTaxInvoiceDate: parsed.supplierTaxInvoiceDate,
+            supplierTaxRegistrationSnapshot: supplier.taxRegistrationNumber,
+            inputVatEligibility: receiptEligibility(parsed.items),
             status: PurchaseReceiptStatus.POSTED,
             receivedAt: now,
             postedAt: now,
@@ -189,6 +219,7 @@ export async function postPurchaseReceipt(
               quantity,
               unitCost,
               lineTotal,
+              inputVatEligibility: item.inputVatEligibility,
             },
           });
 

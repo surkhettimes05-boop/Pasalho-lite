@@ -39,10 +39,13 @@ try {
              has_table_privilege(current_user, '"FiscalInvoiceItem"', 'DELETE') AS item_delete,
              has_table_privilege(current_user, '"FiscalSeries"', 'UPDATE') AS series_update,
              has_table_privilege(current_user, '"_prisma_migrations"', 'INSERT') AS migration_insert,
+             has_table_privilege(current_user, '"TaxRateVersion"', 'UPDATE') AS rate_update,
+             has_table_privilege(current_user, '"FiscalTaxReturnAdjustment"', 'DELETE') AS adjustment_delete,
              has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
     `);
     if (!permissions.invoice_insert || permissions.invoice_update || permissions.item_delete ||
-        permissions.series_update || permissions.migration_insert || permissions.schema_create) {
+        permissions.series_update || permissions.rate_update || permissions.adjustment_delete ||
+        permissions.migration_insert || permissions.schema_create) {
       throw new Error('Fiscal runtime role permissions do not match the restricted grant plan.');
     }
     for (const [sql, state] of [

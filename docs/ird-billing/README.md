@@ -53,6 +53,48 @@ The existing backup/restore verification now compares all three fiscal tables
 and their monetary totals. The restored evidence triggers must remain active;
 database owners still require controlled operational access.
 
+## Stage 3B synthetic tax review
+
+The additive `20261217010000_fiscal_tax_review` migration leaves old sales,
+returns, receipts, products, and Stage 3A review records intact. Every
+existing SKU is explicitly `UNCLASSIFIED`; no grocery category or historic
+invoice receives an inferred tax treatment. An Owner/Admin must record
+evidence when assigning `TAXABLE`, `EXEMPT`, or `ZERO_RATED` to a SKU. Rates
+are append-only versions with effective dates and evidence. The review path
+selects the latest effective taxable rate as of sale finalization. No rate or
+classification here asserts a statutory Nepal VAT rule.
+The Owner/Admin product edit page records the SKU classification and evidence;
+`/tax-review` records effective-dated review rate versions in Nepal local time.
+
+For test/staging review capture, POS prices and membership discounts remain
+customer-paid, tax-inclusive gross amounts. The engine uses decimal
+arithmetic and half-up rounding to two places on each line:
+`tax = round(gross × rate / (100 + rate), 2)`, `base = gross − tax`.
+The invoice stores the sums of its line bases and taxes, with database checks
+for gross, rate version, and line reconciliation. Exempt and zero-rated lines
+carry a zero tax amount and distinct classifications. An unclassified SKU or
+missing effective rate rolls back the entire enabled sale and its number.
+With the gate off, POS prices, payment, inventory, and receipts are unchanged.
+
+Returns of taxed review sales add immutable adjustment records in the same
+refund transaction. Each adjustment derives from the original tax snapshot
+and the cumulative refunded gross; the final return receives the remaining
+tax cents exactly. Stage 3A review rows with no tax snapshot are not
+retroactively taxed. COD and offline transactions still have no fiscal tax
+snapshot or adjustment path.
+
+Supplier tax registration and purchase invoice number/date can be recorded.
+Only Owner/Admin may mark a purchase line input-VAT-eligible, with the
+supplier registration and invoice evidence present. Eligibility is a review
+flag, not a VAT credit claim, tax calculation, or IRD filing. Historical
+purchase lines remain `UNREVIEWED`.
+
+The synthetic integration fixtures use 12.5% and 7.5% rate versions solely
+to test arithmetic and effective-date selection. Actual classifications,
+rates, effective dates, input-credit rules, prescribed rounding, and any
+required invoice field/layout need written IRD confirmation before an
+official billing implementation.
+
 ## Sequential numbering proof
 
 The earlier SQL proof in this directory is deliberately not a Prisma migration. It creates session-only structures and does not integrate with checkout. It tests allocation from 1 per explicitly configured series, replaying the same number for a sale, rejecting another series for that sale, and rolling back allocation with checkout. The persistent review foundation above adds the POS transaction and database constraints; it still cannot issue or reprint an official fiscal invoice. Do not run the proof on a live database.

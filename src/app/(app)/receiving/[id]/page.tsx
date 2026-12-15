@@ -109,6 +109,18 @@ export default async function ReceiptDetailPage({
             <span>Notes</span>
             <strong>{receipt.notes ?? "—"}</strong>
           </div>
+          <div>
+            <span>Supplier tax invoice</span>
+            <strong>{receipt.supplierTaxInvoiceNumber ?? "—"}</strong>
+          </div>
+          <div>
+            <span>Tax invoice date</span>
+            <strong>{receipt.supplierTaxInvoiceDate ? formatNepalDateTime(receipt.supplierTaxInvoiceDate) : "—"}</strong>
+          </div>
+          <div>
+            <span>Supplier tax registration snapshot</span>
+            <strong>{receipt.supplierTaxRegistrationSnapshot ?? "—"}</strong>
+          </div>
         </div>
 
         <div className="table-wrap">
@@ -120,6 +132,7 @@ export default async function ReceiptDetailPage({
                 <th>Quantity</th>
                 <th>Unit cost</th>
                 <th>Line total</th>
+                <th>Input VAT review</th>
               </tr>
             </thead>
             <tbody>
@@ -132,6 +145,7 @@ export default async function ReceiptDetailPage({
                   </td>
                   <td>Rs {item.unitCost.toFixed(2)}</td>
                   <td>Rs {item.lineTotal.toFixed(2)}</td>
+                  <td>{item.inputVatEligibility}</td>
                 </tr>
               ))}
             </tbody>

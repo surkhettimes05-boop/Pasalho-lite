@@ -1,5 +1,6 @@
-import { Prisma } from "@/generated/prisma/client";
+import { Prisma, TaxClassification } from "@/generated/prisma/client";
 import { BusinessError } from "@/lib/business-error";
+import { calculateTaxBasket } from "@/modules/tax/tax-engine";
 
 export function fiscalReviewSeriesKey(): string | null {
   const enabled = process.env.FISCAL_FOUNDATION_ENABLED ?? "false";
@@ -31,6 +32,33 @@ export async function captureFiscalReviewInvoice(
     throw new BusinessError("FISCAL_REVIEW_SERIES_MISSING", "The review series is not configured for this store.");
   }
 
+  const products = await tx.product.findMany({
+    where: { id: { in: sale.items.map((item) => item.productId) } },
+    select: { id: true, taxClassification: true },
+  });
+  const classificationByProduct = new Map(products.map((product) => [product.id, product.taxClassification]));
+  if (sale.items.some((item) => !classificationByProduct.get(item.productId) ||
+      classificationByProduct.get(item.productId) === TaxClassification.UNCLASSIFIED)) {
+    throw new BusinessError("FISCAL_TAX_UNCLASSIFIED", "Every review SKU requires an evidence-backed tax classification.");
+  }
+  const rate = await tx.taxRateVersion.findFirst({
+    where: { classification: TaxClassification.TAXABLE, effectiveFrom: { lte: sale.finalizedAt } },
+    orderBy: { effectiveFrom: "desc" },
+  });
+  if (sale.items.some((item) => classificationByProduct.get(item.productId) === TaxClassification.TAXABLE) && !rate) {
+    throw new BusinessError("FISCAL_TAX_RATE_MISSING", "No effective review rate exists for a taxable SKU.");
+  }
+  const taxLines = sale.items.map((item) => ({
+    gross: item.lineTotal.sub(item.discountAmount),
+    classification: classificationByProduct.get(item.productId)!,
+    ratePercent: classificationByProduct.get(item.productId) === TaxClassification.TAXABLE
+      ? rate!.ratePercent : new Prisma.Decimal(0),
+  }));
+  const tax = calculateTaxBasket(taxLines);
+  if (!tax.gross.equals(sale.total)) {
+    throw new BusinessError("FISCAL_TAX_RECONCILIATION", "Review tax lines do not match the sale total.");
+  }
+
   return tx.fiscalInvoice.create({
     data: {
       saleId: sale.id,
@@ -39,11 +67,13 @@ export async function captureFiscalReviewInvoice(
       subtotal: sale.subtotal,
       discountTotal: sale.discountTotal,
       total: sale.total,
+      taxBase: tax.taxBase,
+      taxAmount: tax.taxAmount,
       paymentMethod,
       saleFinalizedAt: sale.finalizedAt,
       capturedByUserId: actorUserId,
       items: {
-        create: sale.items.map((item) => ({
+        create: sale.items.map((item, index) => ({
           saleItemId: item.id,
           skuSnapshot: item.skuSnapshot,
           productNameSnapshot: item.productNameSnapshot,
@@ -52,6 +82,11 @@ export async function captureFiscalReviewInvoice(
           appliedUnitPrice: item.appliedUnitPrice ?? item.unitPrice,
           discountAmount: item.discountAmount,
           lineTotal: item.lineTotal.sub(item.discountAmount),
+          taxClassification: taxLines[index].classification,
+          taxRateVersionId: taxLines[index].classification === TaxClassification.TAXABLE ? rate!.id : null,
+          taxRatePercent: taxLines[index].ratePercent,
+          taxBase: tax.lines[index].taxBase,
+          taxAmount: tax.lines[index].taxAmount,
         })),
       },
     },

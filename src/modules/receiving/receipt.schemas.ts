@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { InputVatEligibility } from "@/generated/prisma/client";
 
 const quantityString = z
   .string()
@@ -15,11 +16,15 @@ const receiptItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: quantityString,
   unitCost: moneyString,
+  inputVatEligibility: z.nativeEnum(InputVatEligibility).optional().default(InputVatEligibility.UNREVIEWED),
 });
 
 export const postReceiptInputSchema = z
   .object({
     supplierId: z.string().uuid(),
+    supplierTaxInvoiceNumber: z.string().trim().max(120).optional()
+      .transform((value) => value ? value : null),
+    supplierTaxInvoiceDate: z.coerce.date().optional().nullable().default(null),
     supplierReference: z
       .string()
       .trim()
@@ -45,4 +50,5 @@ export const postReceiptInputSchema = z
     }
   });
 
-export type PostReceiptInput = z.infer<typeof postReceiptInputSchema>;
+export type PostReceiptInput = z.input<typeof postReceiptInputSchema>;
+export type ParsedPostReceiptInput = z.output<typeof postReceiptInputSchema>;
