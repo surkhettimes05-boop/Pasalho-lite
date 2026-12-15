@@ -3,8 +3,8 @@ module.exports = {
     name: 'Pasalho POS',
     executableName: 'PasalhoPOS',
     asar: true,
-    icon: require('node:path').join(__dirname, 'brand.ico'),
+    icon: `${__dirname}/brand.ico`,
     ignore: [/^\/out($|\/)/, /^\/\.git($|\/)/],
   },
-  makers: [{ name: '@electron-forge/maker-squirrel', config: { setupIcon: require('node:path').join(__dirname, 'brand.ico'), name: 'PasalhoPOS' } }],
+  makers: [{ name: '@electron-forge/maker-squirrel', config: { setupIcon: `${__dirname}/brand.ico`, name: 'PasalhoPOS' } }],
 };
