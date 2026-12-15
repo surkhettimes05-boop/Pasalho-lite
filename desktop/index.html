@@ -9,7 +9,7 @@
   <script src="renderer.js" defer></script>
 </head>
 <body>
-  <header><strong>PASALHO · Windows cash register</strong><span id="connection">LOCAL</span></header>
+  <header><strong><img src="./brand.png" alt="" width="40" height="40"> PASALHO · Windows cash register</strong><span id="connection">LOCAL</span></header>
   <main>
     <section class="wide" id="setup"><h2>Owner setup</h2><p>Owner approval is required online once. Offline sales use approved regular prices only.</p><label>PASALHO Lite HTTPS URL <input id="backend" type="url" placeholder="https://your-pasalho-lite.example"></label><button id="save-backend">Save URL</button><button id="login">Open secure sign in</button><button id="load-candidates">Load approved catalog</button><label>Assigned cashier <select id="cashier"></select></label><div id="candidates"></div><label>Terminal passphrase (12+ characters) <input id="new-passphrase" type="password" minlength="12"></label><button id="provision">Approve prices and provision</button></section>
     <section class="wide" id="unlock" hidden><h2>Unlock local register</h2><label>Terminal passphrase <input id="passphrase" type="password"></label><button id="unlock-button">Unlock</button></section>

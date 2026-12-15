@@ -158,7 +158,7 @@ app.whenReady().then(() => {
   try { ledger = new DesktopLedger(ledgerPath()); } catch (error) { ledgerError = error.message; }
   if (ledger?.snapshot()) backendUrl = ledger.backendOrigin();
   setupIpc();
-  window = new BrowserWindow({ width: 1200, height: 860, minWidth: 900, minHeight: 650, title: 'PASALHO POS', webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
+  window = new BrowserWindow({ icon: join(import.meta.dirname, 'brand.ico'), width: 1200, height: 860, minWidth: 900, minHeight: 650, title: 'PASALHO POS', webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.loadFile(join(import.meta.dirname, 'index.html'));
