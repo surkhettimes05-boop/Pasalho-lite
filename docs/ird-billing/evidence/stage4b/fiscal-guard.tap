@@ -1,9 +1,0 @@
-
- RUN  v5.0.3 C:/Users/QCS/.codex/worktrees/pr41_stage3a/pasalho.lite
-
-
- Test Files  1 passed (1)
-      Tests  6 passed (6)
-   Start at  19:50:46
-   Duration  404ms (import 70%, transform 22%, setup 3%, tests 3%, worker 2%)
-
