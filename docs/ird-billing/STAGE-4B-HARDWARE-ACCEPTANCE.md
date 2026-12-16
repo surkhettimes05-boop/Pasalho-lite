@@ -22,6 +22,10 @@
 
 The packaged EXE ran with `NODE_ENV=test` and `PASALHO_DESKTOP_TEST_DIR` pointing to a disposable E: test profile. Its HTTP server was a local synthetic mock. The test never used either existing POS profile. Running the Squirrel installer is deferred because it normally writes under `%LOCALAPPDATA%` on C:, where free space is below 1 GB, and operational data already exists. A separate test Windows account with adequate C: space is required before an isolated installer run.
 
+### Local data protection and recovery
+
+The live `cash-ledger.sqlite` uses `node:sqlite` and remains plaintext on disk. Financial snapshots are signed, and the terminal private key is passphrase-encrypted; this detects altered signed receipts but does not hide product, transaction or payment data from a person who can read an unlocked Windows profile. The separate device backup uses AES-256-GCM with a passphrase and readback checksum. Windows Device Encryption/BitLocker status could not be read without elevation, so at-rest protection of this host and key recovery are **BLOCKED**. Before any store use, the founder must verify supported disk protection and keep its recovery material independently; losing that material can prevent device recovery. No OS encryption or recovery setting was changed in Stage 4B.
+
 ## Executed software-on-hardware checks
 
 | Check | Result and boundary |
