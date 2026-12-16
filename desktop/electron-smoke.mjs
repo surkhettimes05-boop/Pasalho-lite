@@ -1,16 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { createPublicKey, randomUUID, verify } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { _electron as electron } from '@playwright/test';
 import { DesktopLedger, generateTerminalKey } from './ledger.mjs';
 
+const packagedExe = process.env.PASALHO_ACCEPTANCE_PACKAGED_EXE;
+const evidenceDir = process.env.PASALHO_STAGE4B_EVIDENCE_DIR;
+const profileRoot = process.env.PASALHO_ACCEPTANCE_PROFILE_ROOT || tmpdir();
+mkdirSync(profileRoot, { recursive: true });
+const developmentExe = createRequire(import.meta.url)('electron');
+const executablePath = packagedExe || developmentExe;
+const launchOptions = (dir, extraEnv = {}, exe = executablePath) => ({ executablePath: exe,
+  cwd: exe === developmentExe ? import.meta.dirname : dirname(exe),
+  args: exe === developmentExe ? [import.meta.dirname] : [],
+  env: { ...process.env, NODE_ENV: 'test', PASALHO_DESKTOP_TEST_DIR: dir, ...extraEnv } });
+
 test('secure login session is shared with authenticated catalogue and cashier loading', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pasalho-electron-auth-'));
+  const dir = mkdtempSync(join(profileRoot, 'pasalho-electron-auth-'));
   const productId = randomUUID();
   const cashierEmail = 'pilot-cashier@pasalho.local';
   let candidateRequests = 0;
@@ -58,16 +70,18 @@ test('secure login session is shared with authenticated catalogue and cashier lo
   }
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ backendUrl: origin }));
 
-  const executablePath = createRequire(import.meta.url)('electron');
   let app;
   try {
-    app = await electron.launch({
-      executablePath,
-      cwd: import.meta.dirname,
-      args: [import.meta.dirname],
-      env: { ...process.env, NODE_ENV: 'test', PASALHO_DESKTOP_TEST_DIR: dir },
-    });
+    const started = performance.now();
+    app = await electron.launch(launchOptions(dir));
     const page = await app.firstWindow();
+    await page.locator('#login').waitFor();
+    if (evidenceDir) {
+      mkdirSync(evidenceDir, { recursive: true });
+      await page.screenshot({ path: join(evidenceDir, 'packaged-startup.png') });
+      console.log(JSON.stringify({ stage4b: 'packaged-startup', elapsedMs: Math.round(performance.now() - started),
+        mainRssMb: Math.round(await app.evaluate(() => process.memoryUsage().rss / 1024 / 1024)) }));
+    }
     const loginWindowPromise = app.waitForEvent('window');
     await page.locator('#login').click();
     const login = await loginWindowPromise;
@@ -88,7 +102,7 @@ test('secure login session is shared with authenticated catalogue and cashier lo
 });
 
 test('installed shell finalizes keyboard-wedge cash sale and recovers it after restart', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pasalho-electron-'));
+  const dir = mkdtempSync(join(profileRoot, 'pasalho-electron-'));
   const productId = randomUUID();
   const snapshot = {
     version: 1, id: randomUUID(), terminalId: randomUUID(), storeId: randomUUID(), cashierId: randomUUID(),
@@ -138,27 +152,34 @@ test('installed shell finalizes keyboard-wedge cash sale and recovers it after r
     ledger.close();
   }
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ backendUrl: origin }));
-  const executablePath = createRequire(import.meta.url)('electron');
   assert.ok(existsSync(executablePath), `Electron executable missing: ${executablePath}`);
-  const launch = () => electron.launch({ executablePath, cwd: import.meta.dirname, args: [import.meta.dirname], env: { ...process.env, NODE_ENV: 'test', PASALHO_DESKTOP_TEST_DIR: dir, PASALHO_DESKTOP_TEST_PRINT_FAIL: '1' } });
+  const launch = (exe) => electron.launch(launchOptions(dir, { PASALHO_DESKTOP_TEST_PRINT_FAIL: '1' }, exe));
   let app;
   try {
-    app = await launch();
+    const started = performance.now();
+    app = await launch(process.env.PASALHO_ACCEPTANCE_UPGRADE_FROM_EXE || executablePath);
     let page = await app.firstWindow();
+    await page.locator('#passphrase').waitFor();
+    const startupMs = Math.round(performance.now() - started);
     await page.locator('#passphrase').fill('terminal passphrase 123');
     await page.locator('#unlock-button').click();
     await page.locator('#search').fill('123456789');
     await page.locator('#search').press('Enter');
     await page.locator('#tendered').fill('125.00');
+    const checkoutStarted = performance.now();
     await page.locator('#finalize').click();
     await page.getByText(/Sale saved locally; printer failed/).waitFor();
+    const checkoutMs = Math.round(performance.now() - checkoutStarted);
     assert.match(await page.locator('#history').innerText(), /PENDING_SYNC/);
+    if (evidenceDir) await page.screenshot({ path: join(evidenceDir, 'packaged-offline-sale.png') });
     await app.close(); app = null;
-    app = await launch();
+    const restartStarted = performance.now();
+    app = await launch(executablePath);
     page = await app.firstWindow();
     await page.locator('#passphrase').fill('terminal passphrase 123');
     await page.locator('#unlock-button').click();
     assert.match(await page.locator('#history').innerText(), /OFF-/);
+    const recoveryMs = Math.round(performance.now() - restartStarted);
     const recovered = await page.evaluate(() => window.pasalho.status());
     assert.equal(recovered.counts.find((row) => row.state === 'PENDING_SYNC')?.count, 1);
     const loginWindow = app.waitForEvent('window');
@@ -169,14 +190,22 @@ test('installed shell finalizes keyboard-wedge cash sale and recovers it after r
     assert.equal(attempts, 1);
     assert.equal(committed.size, 1);
     assert.match(await page.locator('#history').innerText(), /PENDING_SYNC/);
+    const syncStarted = performance.now();
     await page.locator('#sync').click();
     await page.getByText(/1 receipt\(s\) reconciled/).waitFor();
+    const syncMs = Math.round(performance.now() - syncStarted);
     assert.match(await page.locator('#history').innerText(), /SYNCED/);
     await page.locator('#sync').click();
     await page.getByText(/0 receipt\(s\) reconciled/).waitFor();
     assert.equal(synced, 1);
     assert.equal(attempts, 2);
     assert.equal(committed.size, 1);
+    if (evidenceDir) {
+      await page.screenshot({ path: join(evidenceDir, 'packaged-reconciled-sale.png') });
+      console.log(JSON.stringify({ stage4b: 'packaged-offline-recovery', startupMs, checkoutMs, recoveryMs, syncMs,
+        mainRssMb: Math.round(await app.evaluate(() => process.memoryUsage().rss / 1024 / 1024)),
+        acceptedSales: synced, syncAttempts: attempts }));
+    }
   } finally {
     if (app) await app.close();
     server.closeAllConnections();
@@ -186,7 +215,7 @@ test('installed shell finalizes keyboard-wedge cash sale and recovers it after r
 });
 
 test('desktop automatically reconciles a pending signed sale when the backend returns', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pasalho-electron-reconnect-'));
+  const dir = mkdtempSync(join(profileRoot, 'pasalho-electron-reconnect-'));
   const productId = randomUUID();
   const snapshot = { version: 1, id: randomUUID(), terminalId: randomUUID(), storeId: randomUUID(), cashierId: randomUUID(),
     storeName: 'Synthetic Store', cashierName: 'Synthetic Cashier', issuedAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
@@ -218,7 +247,8 @@ test('desktop automatically reconciles a pending signed sale when the backend re
   writeFileSync(join(dir, 'settings.json'), JSON.stringify({ backendUrl: origin }));
   let app;
   try {
-    app = await electron.launch({ executablePath: createRequire(import.meta.url)('electron'), cwd: import.meta.dirname, args: [import.meta.dirname], env: { ...process.env, NODE_ENV: 'test', PASALHO_DESKTOP_TEST_DIR: dir } });
+    const started = performance.now();
+    app = await electron.launch(launchOptions(dir));
     const page = await app.firstWindow();
     await page.locator('#passphrase').fill('terminal passphrase 123');
     await page.locator('#unlock-button').click();
@@ -229,6 +259,7 @@ test('desktop automatically reconciles a pending signed sale when the backend re
     reachable = true;
     await page.locator('#history').filter({ hasText: 'SYNCED' }).waitFor({ timeout: 35_000 });
     assert.equal(attempts, 1);
+    if (evidenceDir) console.log(JSON.stringify({ stage4b: 'packaged-automatic-reconnect', elapsedMs: Math.round(performance.now() - started), syncAttempts: attempts }));
   } finally {
     if (app) await app.close();
     server.closeAllConnections();
