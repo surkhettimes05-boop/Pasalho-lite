@@ -29,6 +29,7 @@
     "db:restore": "tsx scripts/db-recovery.ts restore",
     "db:verify-restore": "tsx scripts/verify-restore.ts",
     "release:e2e": "node scripts/test-isolated.mjs --canonical",
+    "audit:stage4a:day": "node scripts/test-isolated.mjs --stage4a",
     "admin:bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
     "admin:reset-production-owner": "tsx scripts/reset-production-owner-password.ts"
   },

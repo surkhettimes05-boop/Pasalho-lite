@@ -122,8 +122,11 @@ export async function getFiscalReviewReport(actor: SessionUser, input: ReviewPer
       discrepancies.push({ code: "SALE_PAYMENT_MISMATCH", reference: sale.receiptNumber,
         detail: "Sale and source payment totals differ." });
     }
-    if (!add(sale.items.map((item) => item.lineTotal)).equals(sale.total) ||
-        !add(sale.items.map((item) => item.discountAmount)).equals(sale.discountTotal)) {
+    // SaleItem.lineTotal stores the regular pre-discount line amount. The
+    // customer-paid total is the subtotal less the immutable line discounts.
+    if (!add(sale.items.map((item) => item.lineTotal)).equals(sale.subtotal) ||
+        !add(sale.items.map((item) => item.discountAmount)).equals(sale.discountTotal) ||
+        !sale.subtotal.sub(sale.discountTotal).equals(sale.total)) {
       discrepancies.push({ code: "SALE_LINE_MISMATCH", reference: sale.receiptNumber,
         detail: "Sale lines and sale totals or discounts differ." });
     }

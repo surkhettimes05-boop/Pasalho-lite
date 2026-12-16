@@ -95,6 +95,8 @@ try {
     });
   } else if (process.argv.includes("--canonical")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
+  } else if (process.argv.includes("--stage4a")) {
+    run(["--conditions=react-server", "--import", "tsx", "scripts/stage4a-operating-day.ts"], environment);
   } else if (process.argv.includes("--capacity")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/catalog-capacity-test.ts"], environment);
   } else if (process.argv.includes("--report-capacity")) {

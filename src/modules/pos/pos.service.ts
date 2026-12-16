@@ -483,15 +483,22 @@ export async function finalizeSale(
     signedQuoteToken,
   });
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // A contended review series row can serialize an otherwise independent
+  // checkout after the sale transaction has read stock. Give PostgreSQL a
+  // fresh snapshot after a short bounded delay instead of exhausting all
+  // retries against the same burst of concurrent cashiers.
+  const maxAttempts = 16;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       return await finalizeSaleTransaction(actor, parsed, pricingQuote, reviewSeriesKey);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === "P2034" &&
-        attempt < 2
+        attempt < maxAttempts - 1
       ) {
+        const retryDelayMs = Math.min(20 * 2 ** attempt, 600) + Math.floor(Math.random() * 20);
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
         continue;
       }
 
