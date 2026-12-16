@@ -472,6 +472,8 @@ describe("fiscal review foundation", () => {
     expect(() => createLoopbackMockAdapter("http://127.0.0.1:12345/mock/cbms", "x".repeat(32))).toThrow();
     process.env.CBMS_SIMULATION_ENABLED = "true";
     expect(() => createLoopbackMockAdapter("https://cbapi.ird.gov.np/api/bill", "x".repeat(32))).toThrow();
+    expect(() => createLoopbackMockAdapter("http://user:secret@127.0.0.1:12345/mock/cbms", "x".repeat(32))).toThrow();
+    expect(() => createLoopbackMockAdapter("http://127.0.0.1:12345/mock/cbms?live=true", "x".repeat(32))).toThrow();
     const previousEnvironment = process.env.APP_ENV;
     process.env.APP_ENV = "production";
     try { expect(() => createLoopbackMockAdapter("http://127.0.0.1:12345/mock/cbms", "x".repeat(32))).toThrow(); }

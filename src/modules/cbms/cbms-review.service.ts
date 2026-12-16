@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CbmsReviewStatus, Role } from "@/generated/prisma/client";
+import { CbmsReviewStatus, Prisma, Role } from "@/generated/prisma/client";
 import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
@@ -22,7 +22,7 @@ async function claimNext(now: Date) {
     const token = randomUUID();
     const outbox = await tx.cbmsReviewOutbox.update({ where: { id: rows[0].id }, data: {
       status: CbmsReviewStatus.IN_FLIGHT, claimToken: token,
-      leaseUntil: new Date(now.getTime() + LEASE_MS), attemptCount: { increment: 1 },
+      leaseUntil: new Date(Date.now() + LEASE_MS), attemptCount: { increment: 1 },
     } });
     await tx.cbmsReviewAttempt.create({ data: { outboxId: outbox.id, attemptNumber: outbox.attemptCount,
       event: "STARTED", outcome: "MOCK_DISPATCH_STARTED" } });
@@ -114,15 +114,16 @@ export async function addCbmsManualReview(actor: SessionUser, outboxId: string, 
 
 export async function getCbmsReviewDashboard(actor: SessionUser) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
+  return prisma.$transaction(async (tx) => {
   const [outboxes, invoiceCount, outboxCount, statusGroups] = await Promise.all([
-    prisma.cbmsReviewOutbox.findMany({ include: {
+    tx.cbmsReviewOutbox.findMany({ include: {
       invoice: { select: { id: true, internalNumber: true, series: { select: { seriesKey: true } },
         document: { select: { sha256: true } } } },
       attempts: { orderBy: { createdAt: "desc" }, take: 2 },
       _count: { select: { reviews: true } },
     }, orderBy: { createdAt: "desc" }, take: 200 }),
-    prisma.fiscalInvoice.count(), prisma.cbmsReviewOutbox.count(),
-    prisma.cbmsReviewOutbox.groupBy({ by: ["status"], _count: { _all: true } }),
+    tx.fiscalInvoice.count(), tx.cbmsReviewOutbox.count(),
+    tx.cbmsReviewOutbox.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
   const counts = Object.fromEntries(Object.values(CbmsReviewStatus).map((status) =>
     [status, statusGroups.find((group) => group.status === status)?._count._all ?? 0]));
@@ -136,4 +137,5 @@ export async function getCbmsReviewDashboard(actor: SessionUser) {
     manualReviewCount: row._count.reviews,
   })), counts, missingOutboxCount: Math.max(0, invoiceCount - outboxCount),
   hashMismatchCount: outboxes.filter((row) => row.documentSha256 !== row.invoice.document?.sha256).length };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }

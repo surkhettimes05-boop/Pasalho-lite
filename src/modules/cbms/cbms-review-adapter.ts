@@ -24,8 +24,9 @@ export function assertCbmsSimulationEnabled() {
 export function createLoopbackMockAdapter(endpoint: string, token: string, scenario = "ACK"): MockCbmsAdapter {
   assertCbmsSimulationEnabled();
   const target = new URL(endpoint);
-  if (target.protocol !== "http:" || !["127.0.0.1", "localhost", "::1"].includes(target.hostname) ||
-      target.pathname !== "/mock/cbms" || !target.port || token.length < 32) {
+  if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" ||
+      target.pathname !== "/mock/cbms" || !target.port || target.username || target.password ||
+      target.search || target.hash || token.length < 32) {
     throw new BusinessError("CBMS_MOCK_CONFIG", "Mock transport requires a loopback endpoint and a synthetic token.");
   }
   return { send: async (request) => {
