@@ -92,7 +92,10 @@ export async function captureFiscalReviewInvoice(
       },
     },
   });
-  await captureReviewDocument(tx, invoice.id);
+  const document = await captureReviewDocument(tx, invoice.id);
+  await tx.cbmsReviewOutbox.create({ data: {
+    invoiceId: invoice.id, documentSha256: document.sha256,
+  } });
   await tx.auditLog.create({ data: {
     actorUserId, action: "FISCAL_REVIEW_INVOICE_CAPTURED", entityType: "FiscalInvoice", entityId: invoice.id,
     afterData: { saleId: sale.id, seriesId: series.id, internalNumber: invoice.internalNumber,

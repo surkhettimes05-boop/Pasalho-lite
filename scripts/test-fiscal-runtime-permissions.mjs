@@ -73,6 +73,12 @@ try {
              has_table_privilege(current_user, '"FiscalReviewPrintEvent"', 'UPDATE') AS print_update,
              has_table_privilege(current_user, '"FiscalReviewNote"', 'INSERT') AS note_insert,
              has_table_privilege(current_user, '"FiscalReviewNote"', 'DELETE') AS note_delete,
+             has_table_privilege(current_user, '"CbmsReviewOutbox"', 'INSERT') AS cbms_outbox_insert,
+             has_table_privilege(current_user, '"CbmsReviewOutbox"', 'DELETE') AS cbms_outbox_delete,
+             has_table_privilege(current_user, '"CbmsReviewAttempt"', 'INSERT') AS cbms_attempt_insert,
+             has_table_privilege(current_user, '"CbmsReviewAttempt"', 'UPDATE') AS cbms_attempt_update,
+             has_table_privilege(current_user, '"CbmsReviewEvent"', 'INSERT') AS cbms_event_insert,
+             has_table_privilege(current_user, '"CbmsReviewEvent"', 'DELETE') AS cbms_event_delete,
              has_table_privilege(current_user, '"AuditLog"', 'INSERT') AS audit_insert,
              has_table_privilege(current_user, '"AuditLog"', 'UPDATE') AS audit_update,
              has_table_privilege(current_user, '"CashMovement"', 'DELETE') AS cash_delete,
@@ -84,6 +90,8 @@ try {
         !permissions.document_insert || permissions.document_update || !permissions.profile_insert ||
         permissions.profile_delete || !permissions.print_insert || permissions.print_update ||
         !permissions.note_insert || permissions.note_delete || !permissions.audit_insert ||
+        !permissions.cbms_outbox_insert || permissions.cbms_outbox_delete || !permissions.cbms_attempt_insert ||
+        permissions.cbms_attempt_update || !permissions.cbms_event_insert || permissions.cbms_event_delete ||
         permissions.audit_update || permissions.cash_delete || permissions.movement_delete ||
         permissions.migration_insert || permissions.schema_create) {
       throw new Error('Fiscal runtime role permissions do not match the restricted grant plan.');
@@ -93,6 +101,8 @@ try {
       ['DELETE FROM "FiscalInvoice"', '42501'],
       ['UPDATE "FiscalReviewDocument" SET "sha256" = repeat(\'a\', 64)', '42501'],
       ['DELETE FROM "AuditLog"', '42501'],
+      ['DELETE FROM "CbmsReviewOutbox"', '42501'],
+      ['UPDATE "CbmsReviewAttempt" SET "outcome" = \'FORGED\'', '42501'],
       ['CREATE TABLE fiscal_runtime_forbidden(id int)', '42501'],
     ]) {
       try {

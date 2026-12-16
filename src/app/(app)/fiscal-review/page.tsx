@@ -13,7 +13,8 @@ export default async function FiscalReviewPage({ searchParams }: { searchParams:
   const invoices = await searchReviewDocuments(actor, q);
   const stores = actor.role === Role.OWNER_ADMIN ? await prisma.location.findMany({ where: { type: "STORE" }, orderBy: { name: "asc" } }) : [];
   return <div className="page-stack"><header className="page-header"><div><p className="eyebrow">Fiscal review</p>
-    <h2>Review invoices</h2><p className="muted">NOT A TAX INVOICE. Internal evidence only; no official issuance.</p></div></header>
+    <h2>Review invoices</h2><p className="muted">NOT A TAX INVOICE. Internal evidence only; no official issuance.</p>
+    {actor.role === Role.OWNER_ADMIN ? <Link href="/fiscal-review/cbms">CBMS simulation evidence</Link> : null}</div></header>
     <section className="panel"><form method="get" className="form-grid"><label>Search receipt, buyer or series
       <input name="q" defaultValue={q.slice(0, 100)} maxLength={100} /></label>
       <div className="form-actions"><button type="submit">Search</button></div></form></section>

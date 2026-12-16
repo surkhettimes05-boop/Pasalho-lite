@@ -77,6 +77,15 @@ enum TaxClassification {
   ZERO_RATED
 }
 
+enum CbmsReviewStatus {
+  PENDING
+  IN_FLIGHT
+  RETRY_WAIT
+  ACKNOWLEDGED
+  REJECTED
+  UNRESOLVED
+}
+
 enum InputVatEligibility {
   UNREVIEWED
   ELIGIBLE
@@ -189,6 +198,7 @@ model User {
   dailyClosesClosed    DailyClose[] @relation("DailyCloseClosedBy")
   dailyClosesReopened  DailyClose[] @relation("DailyCloseReopenedBy")
   auditLogs           AuditLog[]
+  cbmsReviewEvents    CbmsReviewEvent[]
   productImportBatches ProductImportBatch[]
   offlineTerminalsApproved OfflineTerminal[] @relation("OfflineTerminalApprovedBy")
   offlineTerminalsAssigned OfflineTerminal[] @relation("OfflineTerminalCashier")
@@ -683,9 +693,59 @@ model FiscalInvoice {
   document            FiscalReviewDocument?
   printEvents         FiscalReviewPrintEvent[]
   notes               FiscalReviewNote[]
+  cbmsOutbox          CbmsReviewOutbox?
 
   @@unique([seriesId, internalNumber])
   @@index([capturedAt])
+}
+
+// Synthetic review integration only. No official CBMS payload or credential is stored.
+model CbmsReviewOutbox {
+  id             String @id @default(uuid())
+  invoiceId      String @unique
+  documentSha256 String
+  status         CbmsReviewStatus @default(PENDING)
+  attemptCount   Int @default(0)
+  nextAttemptAt  DateTime @default(now())
+  claimToken     String?
+  leaseUntil     DateTime?
+  lastOutcome    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  attempts       CbmsReviewAttempt[]
+  reviews        CbmsReviewEvent[]
+
+  @@index([status, nextAttemptAt])
+}
+
+// STARTED and RESULT events are separate append-only rows for each attempt.
+model CbmsReviewAttempt {
+  id             String @id @default(uuid())
+  outboxId       String
+  attemptNumber  Int
+  event          String
+  outcome        String?
+  httpStatus     Int?
+  responseCode   String?
+  evidenceSha256 String?
+  createdAt      DateTime @default(now())
+  outbox         CbmsReviewOutbox @relation(fields: [outboxId], references: [id], onDelete: Restrict)
+
+  @@unique([outboxId, attemptNumber, event])
+  @@index([outboxId, createdAt])
+}
+
+model CbmsReviewEvent {
+  id          String @id @default(uuid())
+  outboxId    String
+  actorUserId String
+  reason      String
+  createdAt   DateTime @default(now())
+  outbox      CbmsReviewOutbox @relation(fields: [outboxId], references: [id], onDelete: Restrict)
+  actor       User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([outboxId, createdAt])
 }
 
 // Append-only review evidence. Document contents are captured in the sale transaction.

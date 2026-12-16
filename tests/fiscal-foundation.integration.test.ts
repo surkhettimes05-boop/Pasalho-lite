@@ -23,6 +23,9 @@ import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { getFiscalReviewReport } from "@/modules/reports/fiscal-review-report.service";
 import { createFiscalReviewExport } from "@/modules/reports/fiscal-review-export";
+import { createLoopbackMockAdapter } from "@/modules/cbms/cbms-review-adapter";
+import { addCbmsManualReview, getCbmsReviewDashboard, processCbmsReviewQueue, recoverExpiredCbmsClaims } from "@/modules/cbms/cbms-review.service";
+import { startMockCbmsServer } from "../scripts/mock-cbms-server.mjs";
 
 const suffix = randomUUID().slice(0, 8);
 const seriesKey = `review-${suffix}`;
@@ -74,6 +77,7 @@ beforeAll(async () => {
 afterAll(() => {
   delete process.env.FISCAL_FOUNDATION_ENABLED;
   delete process.env.FISCAL_REVIEW_SERIES_KEY;
+  delete process.env.CBMS_SIMULATION_ENABLED;
   restorePricingMock?.();
 });
 
@@ -124,6 +128,10 @@ describe("fiscal review foundation", () => {
     expect(invoice.items[0].skuSnapshot).toBe(`FISCAL-${suffix}`.toUpperCase());
     expect(invoice.items[0].lineTotal.toFixed(2)).toBe("100.00");
     expect(await prisma.fiscalInvoice.count({ where: { saleId: result.sale.id } })).toBe(1);
+    const outbox = await prisma.cbmsReviewOutbox.findUniqueOrThrow({ where: { invoiceId: invoice.id } });
+    expect(outbox.status).toBe("PENDING");
+    expect(outbox.documentSha256).toBe((await prisma.fiscalReviewDocument.findUniqueOrThrow({ where: { invoiceId: invoice.id } })).sha256);
+    expect(await prisma.cbmsReviewOutbox.count({ where: { invoiceId: invoice.id } })).toBe(1);
     const captureAudit = await prisma.auditLog.findMany({ where: { action: "FISCAL_REVIEW_INVOICE_CAPTURED", entityId: invoice.id } });
     expect(captureAudit).toHaveLength(1);
     expect(captureAudit[0].afterData).toMatchObject({ saleId: result.sale.id, internalNumber: 1, total: "100.00", taxAmount: "11.11" });
@@ -162,6 +170,7 @@ describe("fiscal review foundation", () => {
       throw new Error("simulate checkout rollback");
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })).rejects.toThrow("simulate checkout rollback");
     expect(await prisma.fiscalInvoice.count({ where: { saleId: prior.id } })).toBe(0);
+    expect(await prisma.cbmsReviewOutbox.count({ where: { invoice: { saleId: prior.id } } })).toBe(0);
     expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(1);
 
     const [a, b] = await Promise.all([
@@ -173,6 +182,7 @@ describe("fiscal review foundation", () => {
     });
     expect(invoices.map((invoice) => invoice.internalNumber)).toEqual([2, 3]);
     expect(await prisma.fiscalReviewDocument.count({ where: { invoiceId: { in: invoices.map((invoice) => invoice.id) } } })).toBe(2);
+    expect(await prisma.cbmsReviewOutbox.count({ where: { invoiceId: { in: invoices.map((invoice) => invoice.id) } } })).toBe(2);
     expect(invoices.map((invoice) => invoice.taxAmount?.toFixed(2))).toEqual(["11.11", "11.11"]);
     expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(3);
   });
@@ -185,6 +195,7 @@ describe("fiscal review foundation", () => {
     ]);
     expect(a.sale.id).toBe(b.sale.id);
     expect(await prisma.fiscalInvoice.count({ where: { saleId: a.sale.id } })).toBe(1);
+    expect(await prisma.cbmsReviewOutbox.count({ where: { invoice: { saleId: a.sale.id } } })).toBe(1);
     expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(4);
   });
 
@@ -455,5 +466,104 @@ describe("fiscal review foundation", () => {
     const output = await createFiscalReviewExport(owner, period, "vat-sales", "csv");
     expect(output.rowCount).toBeGreaterThan(0);
     expect(await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } })).toBe(before + 1);
+  });
+
+  it("restricts the synthetic adapter and processes concurrent workers without duplicates", async () => {
+    expect(() => createLoopbackMockAdapter("http://127.0.0.1:12345/mock/cbms", "x".repeat(32))).toThrow();
+    process.env.CBMS_SIMULATION_ENABLED = "true";
+    expect(() => createLoopbackMockAdapter("https://cbapi.ird.gov.np/api/bill", "x".repeat(32))).toThrow();
+    const previousEnvironment = process.env.APP_ENV;
+    process.env.APP_ENV = "production";
+    try { expect(() => createLoopbackMockAdapter("http://127.0.0.1:12345/mock/cbms", "x".repeat(32))).toThrow(); }
+    finally { process.env.APP_ENV = previousEnvironment; }
+    const mock = await startMockCbmsServer();
+    try {
+      const adapter = createLoopbackMockAdapter(mock.endpoint, mock.token);
+      const [first, second] = await Promise.all([
+        processCbmsReviewQueue(adapter, 50), processCbmsReviewQueue(adapter, 50),
+      ]);
+      const processed = [...first, ...second];
+      expect(processed.length).toBeGreaterThan(2);
+      expect(new Set(processed.map((row) => row.id)).size).toBe(processed.length);
+      expect(new Set(mock.requests.map((row) => row.requestKey)).size).toBe(mock.requests.length);
+      expect(processed.every((row) => row.status === "ACKNOWLEDGED" && row.attemptCount === 1)).toBe(true);
+      expect(await processCbmsReviewQueue(adapter, 1)).toHaveLength(0);
+      expect(await prisma.cbmsReviewAttempt.count({ where: { outboxId: processed[0].id } })).toBe(2);
+      await expect(prisma.cbmsReviewOutbox.update({ where: { id: processed[0].id }, data: { status: "PENDING" } })).rejects.toThrow();
+      const attempt = await prisma.cbmsReviewAttempt.findFirstOrThrow({ where: { outboxId: processed[0].id } });
+      await expect(prisma.cbmsReviewAttempt.delete({ where: { id: attempt.id } })).rejects.toThrow();
+    } finally { await mock.close(); }
+  }, 15_000);
+
+  it("classifies mock failures, retries only proven unsent requests, and retains late evidence", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    process.env.CBMS_SIMULATION_ENABLED = "true";
+    await adjustInventory(owner, { productId, locationId: storeId, direction: "IN", quantity: "20",
+      reason: "Synthetic CBMS failure test stock", idempotencyKey: `cbms-stock-${suffix}` });
+    const mock = await startMockCbmsServer();
+    try {
+      for (const [scenario, status] of [["REJECT", "REJECTED"], ["AUTH", "UNRESOLVED"],
+        ["DUPLICATE", "UNRESOLVED"], ["MALFORMED", "UNRESOLVED"],
+        ["DROP", "UNRESOLVED"], ["TIMEOUT", "UNRESOLVED"]] as const) {
+        const sold = await finalizeSale(cashier, input(`cbms-${scenario}`));
+        const [row] = await processCbmsReviewQueue(createLoopbackMockAdapter(mock.endpoint, mock.token, scenario), 1);
+        expect(row.invoiceId).toBe((await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } })).id);
+        expect(row.status).toBe(status);
+        expect(row.attemptCount).toBe(1);
+        expect(await prisma.cbmsReviewAttempt.count({ where: { outboxId: row.id } })).toBe(2);
+      }
+      const sent = mock.requests.length;
+      expect(await processCbmsReviewQueue(createLoopbackMockAdapter(mock.endpoint, mock.token), 10)).toHaveLength(0);
+      expect(mock.requests).toHaveLength(sent);
+      const sold = await finalizeSale(cashier, input("cbms-lease"));
+      let release: ((value: { kind: "ACKNOWLEDGED"; code: string }) => void) | undefined;
+      const running = processCbmsReviewQueue({ send: () => new Promise((resolve) => { release = resolve; }) }, 1);
+      const outbox = await prisma.cbmsReviewOutbox.findFirstOrThrow({ where: { invoice: { saleId: sold.sale.id } } });
+      for (let i = 0; i < 30 && !release; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(release).toBeDefined();
+      expect(await recoverExpiredCbmsClaims(new Date(Date.now() + 31_000))).toBe(1);
+      release!({ kind: "ACKNOWLEDGED", code: "MOCK_OK" });
+      await running;
+      expect((await prisma.cbmsReviewOutbox.findUniqueOrThrow({ where: { id: outbox.id } })).status).toBe("UNRESOLVED");
+      expect((await prisma.cbmsReviewAttempt.findMany({ where: { outboxId: outbox.id } })).map((row) => row.event).sort())
+        .toEqual(["LATE_RESULT", "RESULT", "STARTED"]);
+      const deadMock = await startMockCbmsServer();
+      await deadMock.close();
+      const retrySale = await finalizeSale(cashier, input("cbms-connect-refused"));
+      const retryAdapter = createLoopbackMockAdapter(deadMock.endpoint, deadMock.token);
+      const retryInvoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: retrySale.sale.id } });
+      let retryRow;
+      for (let attempt = 1; attempt <= 4; attempt += 1) {
+        [retryRow] = await processCbmsReviewQueue(retryAdapter, 1, new Date(Date.now() + 120_000));
+        expect(retryRow.invoiceId).toBe(retryInvoice.id);
+        expect(retryRow.attemptCount).toBe(attempt);
+        expect(retryRow.status).toBe(attempt < 4 ? "RETRY_WAIT" : "UNRESOLVED");
+      }
+      expect(await prisma.cbmsReviewAttempt.count({ where: { outboxId: retryRow!.id } })).toBe(8);
+      expect(await processCbmsReviewQueue(retryAdapter, 1, new Date(Date.now() + 120_000))).toHaveLength(0);
+      await expect(addCbmsManualReview(cashier, outbox.id, "Synthetic reviewer note")).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+      await addCbmsManualReview(owner, outbox.id, "Ambiguous local simulation; inspect evidence");
+      expect((await getCbmsReviewDashboard(owner)).rows.find((row) => row.id === outbox.id)?.status).toBe("UNRESOLVED");
+      await expect(getCbmsReviewDashboard(cashier)).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+    } finally { await mock.close(); }
+  }, 15_000);
+
+  it("preserves CBMS attempts and reviews for backup restoration", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    process.env.CBMS_SIMULATION_ENABLED = "true";
+    const sold = await finalizeSale(cashier, input("cbms-backup"));
+    const mock = await startMockCbmsServer();
+    try {
+      const rows = await processCbmsReviewQueue(createLoopbackMockAdapter(mock.endpoint, mock.token, "AUTH"), 50);
+      const expectedInvoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
+      const backupRow = rows.find((entry) => entry.invoiceId === expectedInvoice.id);
+      expect(backupRow).toBeDefined();
+      expect(backupRow!.status).toBe("UNRESOLVED");
+      await addCbmsManualReview(owner, backupRow!.id, "Synthetic authentication failure review");
+      expect(await prisma.cbmsReviewAttempt.count({ where: { outboxId: backupRow!.id } })).toBe(2);
+      expect(await prisma.cbmsReviewEvent.count({ where: { outboxId: backupRow!.id } })).toBe(1);
+    } finally { await mock.close(); }
   });
 });

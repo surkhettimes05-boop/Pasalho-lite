@@ -23,6 +23,7 @@ const stage3aMigration = '20261216010000_fiscal_review_foundation';
 const newMigration = '20261217010000_fiscal_tax_review';
 const stage3cMigration = '20261218010000_fiscal_review_documents';
 const stage3dMigration = '20261219010000_security_audit_review';
+const stage3fMigration = '20261220010000_cbms_review_outbox';
 const historyTables = [
   'Sale', 'SaleItem', 'Payment', 'InventoryMovement', 'StockBalance',
   'LoyaltyTransaction', 'CustomerOrder', 'Return', 'DailyClose',
@@ -137,7 +138,15 @@ try {
   if (JSON.stringify(afterStage3d) !== JSON.stringify(beforeStage3d)) {
     throw new Error('Stage 3D migration changed historical business, audit or review rows.');
   }
-  console.log(`Historical fiscal upgrades preserved ${historyTables.length} tables through Stage 3D, left the SKU UNCLASSIFIED, and did not backfill tax or documents.`);
+  const beforeStage3f = await snapshot(target, historyTables);
+  await target.query(await readFile(join(migrationDirectory, stage3fMigration, 'migration.sql'), 'utf8'));
+  const afterStage3f = await snapshot(target, historyTables);
+  if (JSON.stringify(afterStage3f) !== JSON.stringify(beforeStage3f)) {
+    throw new Error('Stage 3F migration changed historical business or fiscal rows.');
+  }
+  const { rows: [{ outboxes }] } = await target.query('SELECT count(*)::int AS outboxes FROM "CbmsReviewOutbox"');
+  if (outboxes !== 0) throw new Error('Stage 3F migration backfilled a historical invoice.');
+  console.log(`Historical fiscal upgrades preserved ${historyTables.length} tables through Stage 3F, left the SKU UNCLASSIFIED, and did not backfill tax, documents or transmissions.`);
 } finally {
   if (created) {
     await target.end().catch(() => {});
