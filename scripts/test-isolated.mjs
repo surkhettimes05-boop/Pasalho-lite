@@ -38,7 +38,8 @@ try {
   run(["--import", "tsx", "prisma/seed.ts"], environment);
   if (process.argv.includes("--restore")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
-    run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t", "captures configurable identities|records reprints|bounds debit notes"], environment);
+    run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t",
+      "captures configurable identities|records reprints|bounds debit notes|persists one export audit"], environment);
     const pgEnvironment = { ...environment, PGPASSWORD: decodeURIComponent(source.password) };
     const connection = [
       "--host", source.hostname,
@@ -71,6 +72,8 @@ try {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
   } else if (process.argv.includes("--capacity")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/catalog-capacity-test.ts"], environment);
+  } else if (process.argv.includes("--report-capacity")) {
+    run(["--conditions=react-server", "--import", "tsx", "scripts/fiscal-report-capacity.ts"], environment);
   } else if (process.argv.includes("--api-auth")) {
     run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t", "captures configurable identities"], environment);
     run(["scripts/fiscal-api-auth-e2e.mjs"], environment);

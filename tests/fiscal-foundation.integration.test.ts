@@ -20,6 +20,9 @@ import { createSupplier } from "@/modules/receiving/supplier.service";
 import { processReturn } from "@/modules/returns/return.service";
 import { configureProductTaxClassification, createTaxRateVersion } from "@/modules/tax/tax-config.service";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
+import { getNepalOperatingDateKey } from "@/lib/time";
+import { getFiscalReviewReport } from "@/modules/reports/fiscal-review-report.service";
+import { createFiscalReviewExport } from "@/modules/reports/fiscal-review-export";
 
 const suffix = randomUUID().slice(0, 8);
 const seriesKey = `review-${suffix}`;
@@ -386,5 +389,71 @@ describe("fiscal review foundation", () => {
     const [a, b] = await Promise.all([createReviewDebitNote(owner, retry), createReviewDebitNote(owner, retry)]);
     expect(a.id).toBe(b.id);
     expect(await prisma.fiscalReviewNote.count({ where: { invoiceId: invoice.id, kind: "DEBIT" } })).toBe(2);
+  });
+
+  it("reconciles review registers from immutable snapshots and logs authorized exports", async () => {
+    const day = getNepalOperatingDateKey();
+    const period = { kind: "DAY" as const, startDateKey: day, endDateKey: day };
+    await expect(getFiscalReviewReport(cashier, period)).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+    const report = await getFiscalReviewReport(owner, period);
+    expect(report.marking).toBe("REVIEW ONLY — NOT FOR OFFICIAL FILING");
+    expect(report.vatSalesRegister.some((row) => row.ratePercent === "12.5000")).toBe(true);
+    expect(report.vatSalesRegister.some((row) => row.ratePercent === "7.5000")).toBe(true);
+    expect(report.vatSalesRegister.some((row) => row.description === "Fiscal review test product")).toBe(true);
+    expect(report.vatSalesRegister.some((row) => row.classification === TaxClassification.EXEMPT)).toBe(true);
+    expect(report.vatSalesRegister.some((row) => row.classification === TaxClassification.ZERO_RATED)).toBe(true);
+    expect(report.returnRegister.some((row) => row.reviewVatAdjustment !== null)).toBe(true);
+    expect(report.noteRegister.some((row) => row.kind === "CREDIT")).toBe(true);
+    expect(report.noteRegister.some((row) => row.kind === "DEBIT")).toBe(true);
+    expect(report.purchaseRegister.some((row) => row.supplierInvoiceNumber === `TEST-INVOICE-${suffix}` &&
+      row.eligibility === InputVatEligibility.ELIGIBLE)).toBe(true);
+    expect(report.summary.documentedInputVatAmount).toBeNull();
+    expect(report.summary.legallyClaimableInputVat).toBeNull();
+    expect(report.sequenceRegister.find((row) => row.series === seriesKey)?.missingCount).toBe(0);
+    expect(report.sequenceRegister.find((row) => row.series === seriesKey)?.duplicateCount).toBe(0);
+    expect(report.summary.reviewOutputVatAfterNotes).toBe(new Prisma.Decimal(report.summary.outputVatBeforeNotes)
+      .sub(report.summary.reviewCreditVat).add(report.summary.reviewDebitVat).toFixed(2));
+    const year = Number(day.slice(0, 4));
+    const month = Number(day.slice(5, 7));
+    const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+    const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    const monthly = await getFiscalReviewReport(owner, { kind: "MONTH_AD", startDateKey: monthStart, endDateKey: monthEnd });
+    const yearReview = await getFiscalReviewReport(owner, { kind: "EXPLICIT_FISCAL_YEAR",
+      startDateKey: `${year}-01-01`, endDateKey: `${year}-12-31`, label: "Synthetic explicit review year" });
+    expect(monthly.salesRegister.length).toBeGreaterThanOrEqual(report.salesRegister.length);
+    expect(yearReview.salesRegister.length).toBeGreaterThanOrEqual(monthly.salesRegister.length);
+    const prior = await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } });
+    await expect(createFiscalReviewExport(cashier, period, "vat-sales", "csv"))
+      .rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+    expect(await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } })).toBe(prior);
+    const exported = await createFiscalReviewExport(owner, period, "vat-sales", "excel");
+    expect(exported.csv.startsWith("\uFEFF")).toBe(true);
+    expect(exported.csv).toContain("REVIEW ONLY — NOT FOR OFFICIAL FILING");
+    expect(exported.rowCount).toBe(report.vatSalesRegister.length);
+    expect(await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } })).toBe(prior + 1);
+  });
+
+  it("keeps sale, payment and invoice in one report snapshot during concurrent finalization", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    const day = getNepalOperatingDateKey();
+    const period = { kind: "DAY" as const, startDateKey: day, endDateKey: day };
+    const [report, sold] = await Promise.all([
+      getFiscalReviewReport(owner, period),
+      finalizeSale(cashier, input("report-race")),
+    ]);
+    const saleIncluded = report.salesRegister.some((row) => row.saleId === sold.sale.id);
+    const invoiceIncluded = report.vatSalesRegister.some((row) => row.saleId === sold.sale.id);
+    expect(invoiceIncluded).toBe(saleIncluded);
+    expect((await getFiscalReviewReport(owner, period)).vatSalesRegister.some((row) => row.saleId === sold.sale.id)).toBe(true);
+  });
+
+  it("persists one export audit event for nonempty backup restoration", async () => {
+    const day = getNepalOperatingDateKey();
+    const period = { kind: "DAY" as const, startDateKey: day, endDateKey: day };
+    const before = await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } });
+    const output = await createFiscalReviewExport(owner, period, "vat-sales", "csv");
+    expect(output.rowCount).toBeGreaterThan(0);
+    expect(await prisma.auditLog.count({ where: { action: "REGULATORY_REVIEW_EXPORT" } })).toBe(before + 1);
   });
 });

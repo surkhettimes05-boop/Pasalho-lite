@@ -120,10 +120,11 @@ row digests, **31 audit rows**, **3 cash movements**, **10 inventory movements**
 and **1 financial review signal**. The direct HTTP probe passed **5 negative
 requests and 1 authorized export** in a disposable database. Prisma validation,
 TypeScript and lint passed (one pre-existing unused-type warning). Production
-dependencies have **0 audit findings**; the full root audit retains **1 moderate
+dependencies had **0 audit findings**; the Stage 3D full root audit retained **1 moderate
 `semver` 6 finding** in development tooling. Compatible `semver` 7 users under
 `sharp` and `is-bun-module` now resolve to 7.8.6. The remaining `semver` 6
-consumers cannot take 7.8.6 without a major API change. The Windows Squirrel
+consumers cannot take 7.8.6 without a major API change. Stage 3E applies the
+newly published compatible 6.3.2 patch below. The Windows Squirrel
 chain retains **6 moderate** findings because current `electron-winstaller`
 still requires legacy `glob` and `rimraf`; forcing Forge 7.3.0 would be a
 breaking downgrade. Both root and desktop high-severity audit gates remain
@@ -136,3 +137,70 @@ enabled. CI and Windows package evidence for this commit appear in PR #41.
 3. For **go-live**: keep written permission and deployment baseline; verify print, outage, correction and any applicable CBMS path with synthetic data; issue official live bills only after clearance.
 
 The exact current 2082 forms, security assessor requirements, invoice layout, operating fallbacks, and hosting route have not been confirmed for this entity. [IRD Surkhet](https://ird.gov.np/office/inlandrevenueofficesurkhet/) lists 083-524445 and iro-surkhet@ird.gov.np. Sources: [IRD FAQ](https://ird.gov.np/faq/?gid=98), [IRD permission checklist](https://ird.gov.np/public/pdf/1824271818.pdf#page=7), [IRD VAT Rules](https://ird.gov.np/content/13412/value-added-tax-rules--2053--with-twenty-seventh/), [IRD CBMS developer guidance](https://ird.gov.np/content/9052/cbmsapitechnicaldocumentfor/). The public procedure index still points to 2074 and must not be used alone as the current checklist.
+
+## Stage 3E regulatory review registers
+
+**REVIEW ONLY — NOT FOR OFFICIAL FILING.** Owner/Admin can review daily,
+exact AD calendar-month and explicitly labeled fiscal-year ranges. The period
+parser verifies Gregorian dates and uses the existing Nepal operating-day
+boundary (UTC+05:45). A fiscal-year start, end and label must be supplied from
+verified evidence; the software does not infer a Nepal statutory fiscal year.
+The new page links from operational reports but leaves the V1 31-day operational
+view unchanged.
+
+The review service reads sales, payments, posted supplier receipts, immutable
+fiscal invoice lines/documents, return tax adjustments, review credit/debit
+notes, cash movements, daily closes and internal series in one PostgreSQL
+repeatable-read snapshot. Registers show sales, supplier invoice evidence,
+line-level output VAT by snapshot classification, returns, notes, internal
+sequence, current unclassified SKU list and daily cash/QR/COD reconciliation.
+Current catalog classification is explicitly labeled as current and unverified;
+nonfiscal historical sales remain unclassified for tax reporting. Historic
+fiscal amounts and rates come only from immutable line snapshots. Missing or
+duplicate internal review numbers, document/note hash failures, line/total,
+payment, refund and close mismatches become neutral discrepancies.
+
+Purchase receipts store invoice number/date, supplier registration snapshot
+and eligibility flags, but do **not** store supplier-charged VAT amounts or a
+legal credit determination. The review summary therefore reports documented
+eligible *purchase gross* and leaves both input VAT amount and legally
+claimable input credit blank. It must not be interpreted as a filing-ready
+input-VAT register. Reversed receipts remain visible with their current
+status and a separate gross amount; the current status is not a historical
+as-of-period reconstruction. Existing purchase rows also lack immutable supplier-name
+and SKU text snapshots; reports use stable supplier/product IDs rather than
+current names or prices. Adding source-document tax amounts and prescribed
+purchase register fields requires verified business evidence and IRD guidance.
+
+Owner/Admin exports use CSV and Excel-compatible UTF-8 CSV. The files carry
+the review-only marking, quote fields and prefix spreadsheet formula inputs.
+The export endpoint accepts same-origin POST only, checks session/role and
+logs actor, period, register, row count and SHA-256 digest in append-only audit
+evidence. GET remains read-only. Audit exports expose transaction IDs, action,
+time, review signal and a whitelist of financial before/after fields; they omit
+credentials and unrelated personal data. Exports exceeding 20,000 rows must
+be split into shorter periods. Native XLSX and any prescribed IRD export format
+remain unimplemented.
+
+Stage 3E local development verification: 25 unchanged migrations; the full
+application suite passed **31 files / 185 tests**, including **24 focused
+fiscal/report tests**. The direct HTTP probe passed 5 invoice denials,
+6 report-export denials, 2 authorized exports and exactly 1 export audit
+event. A nonempty backup/restore matched **34 table counts and audit/fiscal
+row digests**, including **32 audit rows** and a review export event. A synthetic
+1,000-sale, 1,000-line, 1,000-payment volume fixture
+produced 1,000 report rows in **260 ms** on disposable local PostgreSQL
+after source-line reconciliation was included.
+The volume fixture measures read performance only; normal POS posting,
+inventory and atomicity are covered by the existing integration suite.
+Full CI, restore and Windows evidence are recorded on draft PR #41.
+
+The newly published [semver advisory](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)
+has a compatible 6.3.2 fix. Stage 3E pins legacy major-6 consumers to 6.3.2,
+keeps major-7 consumers on 7.8.6 and regenerates the root npm lockfile.
+Both full-root and production `npm audit --audit-level=moderate` now find
+**0 vulnerabilities** locally. The six moderate Windows Squirrel installer
+findings under legacy `glob` remain; its supported dependency chain still
+requires major-7 `glob`, whereas the [glob advisory](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)
+is fixed in major 14. No forced downgrade, major override or audit-gate
+suppression was used.

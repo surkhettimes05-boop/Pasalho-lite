@@ -140,6 +140,9 @@ jobs:
       - name: Import 3,000 products and stress POS search at 10,000
         run: npm run test:catalog-capacity
 
+      - name: Measure 1,000 synthetic financial transactions in review registers
+        run: node scripts/test-isolated.mjs --report-capacity
+
       - name: Prove backup and restore
         shell: bash
         run: |

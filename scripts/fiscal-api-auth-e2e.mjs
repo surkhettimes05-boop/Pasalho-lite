@@ -67,7 +67,34 @@ try {
       !/^[a-f0-9]{64}$/.test(response.headers.get('x-fiscal-review-sha256') ?? '')) {
     throw new Error('Authorized export lacks review marking, no-store or integrity digest.');
   }
-  console.log('Fiscal HTTP authorization: 5 negative checks passed; 1 authorized export passed.');
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const exportPath = '/api/fiscal-review/reports';
+  const form = new URLSearchParams({ kind: 'vat-sales', format: 'excel', periodKind: 'DAY',
+    startDateKey: day, endDateKey: day }).toString();
+  const postExport = (authCookie, origin) => fetch(`${base}${exportPath}`, { method: 'POST', body: form,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded',
+      ...(authCookie ? { Cookie: authCookie } : {}), ...(origin ? { Origin: origin } : {}) } });
+  const { rows: [beforeExport] } = await client.query('SELECT COUNT(*)::int AS count FROM "AuditLog" WHERE action = \'REGULATORY_REVIEW_EXPORT\'');
+  if ((await check(exportPath, 405, ownerCookie)).status !== 405) throw new Error('GET export should be read-only and unsupported.');
+  if ((await postExport()).status !== 401) throw new Error('Unauthenticated review export was allowed.');
+  if ((await postExport(expiredCookie, base)).status !== 401) throw new Error('Expired review export was allowed.');
+  if ((await postExport(warehouseCookie, base)).status !== 403) throw new Error('Warehouse review export was allowed.');
+  if ((await postExport(ownerCookie)).status !== 403) throw new Error('Origin-less review export was allowed.');
+  if ((await postExport(ownerCookie, 'https://attacker.example')).status !== 403) throw new Error('Cross-origin review export was allowed.');
+  const exportResponse = await postExport(ownerCookie, base);
+  if (exportResponse.status !== 200 || !exportResponse.headers.get('x-review-sha256')) {
+    throw new Error(`Authorized review register export failed: ${exportResponse.status} ${await exportResponse.text()}`);
+  }
+  const exportedBytes = new Uint8Array(await exportResponse.arrayBuffer());
+  const exported = new TextDecoder().decode(exportedBytes);
+  if (exportedBytes[0] !== 0xef || exportedBytes[1] !== 0xbb || exportedBytes[2] !== 0xbf ||
+      !exported.includes('REVIEW ONLY — NOT FOR OFFICIAL FILING')) {
+    throw new Error('Excel-compatible review export lacked BOM or review marking.');
+  }
+  const { rows: [afterExport] } = await client.query('SELECT COUNT(*)::int AS count FROM "AuditLog" WHERE action = \'REGULATORY_REVIEW_EXPORT\'');
+  if (afterExport.count !== beforeExport.count + 1) throw new Error('Review export did not create exactly one append-only audit record.');
+  console.log('Fiscal HTTP authorization: 5 invoice negatives, 6 report-export negatives, 2 authorized exports, 1 export audit record passed.');
 } finally {
   if (app) { app.kill(); await new Promise((resolve) => app.once('exit', resolve)); }
   if (sessionIds.length) await client.query('DELETE FROM "Session" WHERE "id" = ANY($1::text[])', [sessionIds]);
