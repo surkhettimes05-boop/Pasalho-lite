@@ -211,6 +211,9 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Verify health fails closed during a local database outage
+        run: node scripts/stage4c-health-outage.mjs
+
       - name: Fiscal review HTTP authorization bypass checks
         run: node scripts/fiscal-api-auth-e2e.mjs
 

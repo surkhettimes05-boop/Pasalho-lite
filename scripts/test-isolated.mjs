@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, rmSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { Client } from "pg";
 import dotenv from "dotenv";
 
@@ -58,6 +59,14 @@ try {
     const restored = new URL(source);
     restored.pathname = `/${restoreName}`;
     const restoreEnv = { ...backupEnv, RESTORE_DATABASE_URL: restored.toString(), RESTORE_ISOLATED_DATABASE_NAME: restoreName };
+    expectFailure(["--import", "tsx", "scripts/db-recovery.ts", "restore", join(recoveryDir, "missing.pbackup")],
+      restoreEnv, "Missing backup manifest", "ENOENT");
+    const missingArchiveDir = join(recoveryDir, "missing-archive");
+    mkdirSync(missingArchiveDir);
+    const missingArchive = join(missingArchiveDir, basename(archive));
+    copyFileSync(`${archive}.json`, `${missingArchive}.json`);
+    expectFailure(["--import", "tsx", "scripts/db-recovery.ts", "restore", missingArchive],
+      restoreEnv, "Missing backup archive", "ENOENT");
     const badKey = join(recoveryDir, "bad-key");
     writeFileSync(badKey, randomBytes(32), { mode: 0o600 });
     expectFailure(["--import", "tsx", "scripts/db-recovery.ts", "restore", archive], { ...restoreEnv, BACKUP_KEY_FILE: badKey }, "Wrong encryption key", "Incorrect backup key");
@@ -70,6 +79,8 @@ try {
     bytes[24] ^= 1;
     writeFileSync(corrupt, bytes);
     expectFailure(["--import", "tsx", "scripts/db-recovery.ts", "restore", corrupt], restoreEnv, "Corrupted backup", "Backup checksum mismatch");
+    const declaredIncidentAt = Date.now();
+    const recoveryStarted = performance.now();
     run(["--import", "tsx", "scripts/db-recovery.ts", "restore", archive], restoreEnv);
     expectFailure(["--import", "tsx", "scripts/db-recovery.ts", "restore", archive], restoreEnv, "Duplicate restore", "empty isolated database");
     run(["--import", "tsx", "scripts/verify-restore.ts"], {
@@ -93,6 +104,16 @@ try {
       DATABASE_URL: restored.toString(),
       MIGRATION_DATABASE_URL: restored.toString(),
     });
+    run(["--conditions=react-server", "--import", "tsx", "scripts/stage4c-restored-first-sale.ts"], {
+      ...environment,
+      DATABASE_URL: restored.toString(),
+      MIGRATION_DATABASE_URL: restored.toString(),
+    });
+    const manifest = JSON.parse(readFileSync(`${archive}.json`, "utf8"));
+    console.log(JSON.stringify({ status: "measured-isolated-service-recovery",
+      archiveAgeAtIncidentMs: declaredIncidentAt - Date.parse(manifest.capturedAt),
+      incidentToFirstServiceSaleMs: Math.round(performance.now() - recoveryStarted),
+      financialRowsLost: 0 }));
   } else if (process.argv.includes("--canonical")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
   } else if (process.argv.includes("--stage4a")) {
