@@ -18,7 +18,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: pasalho
           POSTGRES_PASSWORD: pasalho
@@ -88,10 +88,10 @@ jobs:
       - name: Prove controlled production Owner/Admin bootstrap
         shell: bash
         run: |
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'DROP DATABASE IF EXISTS pasalho_bootstrap WITH (FORCE);'
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'CREATE DATABASE pasalho_bootstrap;'
 
@@ -104,12 +104,12 @@ jobs:
           BOOTSTRAP_OWNER_NAME='CI Bootstrap Owner' \
             npm run admin:bootstrap-owner
 
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d pasalho_bootstrap -tAc \
             "SELECT COUNT(*) FROM \"User\" WHERE role='OWNER_ADMIN' AND active=true;" \
             | grep -qx '1'
 
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d pasalho_bootstrap -tAc \
             "SELECT COUNT(*) FROM \"Location\" WHERE code='STORE_MAIN' AND type='STORE' AND active=true;" \
             | grep -qx '1'
@@ -156,11 +156,11 @@ jobs:
           chmod 700 /tmp/pasalho-secure-backups
           cat > /tmp/pasalho-pg-bin/pg_dump <<'EOF'
           #!/usr/bin/env bash
-          exec docker run --rm --network host -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE postgres:17-alpine pg_dump "$@"
+          exec docker run --rm --network host -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE public.ecr.aws/docker/library/postgres:17-alpine pg_dump "$@"
           EOF
           cat > /tmp/pasalho-pg-bin/pg_restore <<'EOF'
           #!/usr/bin/env bash
-          exec docker run --rm --network host -i -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE postgres:17-alpine pg_restore "$@"
+          exec docker run --rm --network host -i -e PGHOST -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE -e PGSSLMODE public.ecr.aws/docker/library/postgres:17-alpine pg_restore "$@"
           EOF
           chmod +x /tmp/pasalho-pg-bin/pg_dump /tmp/pasalho-pg-bin/pg_restore
           echo /tmp/pasalho-pg-bin >> "$GITHUB_PATH"
@@ -173,10 +173,10 @@ jobs:
           ARCHIVE="$(find "$BACKUP_DIR" -maxdepth 1 -name '*.pbackup' -print -quit)"
           test -n "$ARCHIVE"
 
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'DROP DATABASE IF EXISTS pasalho_restore WITH (FORCE);'
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'CREATE DATABASE pasalho_restore;'
           RESTORE_DATABASE_URL='postgresql://pasalho:pasalho@127.0.0.1:5432/pasalho_restore?schema=public' \
@@ -196,10 +196,10 @@ jobs:
       - name: Canonical end-to-end release test
         shell: bash
         run: |
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'DROP DATABASE IF EXISTS pasalho_e2e WITH (FORCE);'
-          docker run --rm --network host -e PGPASSWORD=pasalho postgres:17-alpine \
+          docker run --rm --network host -e PGPASSWORD=pasalho public.ecr.aws/docker/library/postgres:17-alpine \
             psql -h 127.0.0.1 -U pasalho -d postgres \
             -c 'CREATE DATABASE pasalho_e2e;'
 
