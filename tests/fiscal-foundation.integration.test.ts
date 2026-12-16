@@ -340,7 +340,7 @@ describe("fiscal review foundation", () => {
     const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
     const number = (await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber;
     const event = await recordReviewReprint(cashier, invoice.id, "58mm");
-    expect(event.event).toBe("REQUESTED");
+    expect(event.event).toBe("REPRINT_REQUESTED");
     const failed = await handoffReviewPrint(cashier, { invoiceId: invoice.id, requestKey: `fail-${suffix}`, template: "80mm" }, async () => { throw new Error("synthetic printer failure"); });
     expect(failed?.event).toBe("FAILED");
     const recovered = await handoffReviewPrint(cashier, { invoiceId: invoice.id, requestKey: `retry-${suffix}`, template: "80mm" }, async () => {});

@@ -121,6 +121,6 @@ export async function recordReviewReprint(actor: SessionUser, invoiceId: string,
   const invoice = await prisma.fiscalInvoice.findUnique({ where: { id: invoiceId }, include: { document: true } });
   if (!invoice?.document) throw new BusinessError("FISCAL_DOCUMENT_NOT_FOUND", "Review document was not found.");
   return prisma.fiscalReviewPrintEvent.create({ data: {
-    invoiceId, requestKey: randomUUID(), event: "REQUESTED", template, actorUserId: actor.id,
+    invoiceId, requestKey: randomUUID(), event: "REPRINT_REQUESTED", template, actorUserId: actor.id,
   } });
 }

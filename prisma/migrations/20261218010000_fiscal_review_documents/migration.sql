@@ -24,7 +24,7 @@ CREATE TABLE "FiscalReviewPrintEvent" (
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "FiscalReviewPrintEvent_invoice_fkey" FOREIGN KEY ("invoiceId") REFERENCES "FiscalInvoice"("id") ON DELETE RESTRICT,
   CONSTRAINT "FiscalReviewPrintEvent_actor_fkey" FOREIGN KEY ("actorUserId") REFERENCES "User"("id") ON DELETE RESTRICT,
-  CONSTRAINT "FiscalReviewPrintEvent_valid" CHECK ("event" IN ('REQUESTED', 'SUCCEEDED', 'FAILED') AND "template" IN ('58mm', '80mm', 'a4')),
+  CONSTRAINT "FiscalReviewPrintEvent_valid" CHECK ("event" IN ('REPRINT_REQUESTED', 'REQUESTED', 'SUCCEEDED', 'FAILED') AND "template" IN ('58mm', '80mm', 'a4')),
   CONSTRAINT "FiscalReviewPrintEvent_requestKey_event_key" UNIQUE ("requestKey", "event")
 );
 CREATE INDEX "FiscalReviewPrintEvent_invoiceId_createdAt_idx" ON "FiscalReviewPrintEvent"("invoiceId", "createdAt");
