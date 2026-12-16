@@ -1,15 +1,10 @@
 import pg from "pg";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 const { Client } = pg;
 
-const sourceUrl = process.env.SOURCE_DATABASE_URL;
-const restoreUrl = process.env.RESTORE_DATABASE_URL;
-
-if (!sourceUrl || !restoreUrl) {
-  throw new Error("SOURCE_DATABASE_URL and RESTORE_DATABASE_URL are required.");
-}
-
-const tables = [
+export const tables = [
   "User",
   "Location",
   "Product",
@@ -53,11 +48,7 @@ const tables = [
   "ProductImportBatch",
 ];
 
-async function snapshot(connectionString: string) {
-  const client = new Client({ connectionString });
-  await client.connect();
-
-  try {
+export async function collectSnapshot(client: pg.Client) {
     const counts: Record<string, number> = {};
     const digests: Record<string, string> = {};
 
@@ -66,11 +57,9 @@ async function snapshot(connectionString: string) {
         `SELECT COUNT(*)::int AS count FROM "${table}"`,
       );
       counts[table] = Number(result.rows[0].count);
-      if (table.startsWith("Fiscal") || table.startsWith("Cbms") || table.startsWith("Offline") || ["AuditLog", "CashMovement", "InventoryMovement"].includes(table)) {
-        const sortColumn = ["OfflineSubmission", "OfflineResolution"].includes(table) ? "transactionId" : "id";
-        const digest = await client.query(`SELECT md5(coalesce(string_agg(to_jsonb(t)::text, '' ORDER BY t."${sortColumn}"), '')) AS digest FROM "${table}" t`);
-        digests[table] = digest.rows[0].digest;
-      }
+      const sortColumn = ["OfflineSubmission", "OfflineResolution"].includes(table) ? "transactionId" : "id";
+      const digest = await client.query(`SELECT md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY t."${sortColumn}"), '')) AS digest FROM "${table}" t`);
+      digests[table] = digest.rows[0].digest;
     }
 
     const integrity = await client.query(`
@@ -104,24 +93,28 @@ async function snapshot(connectionString: string) {
     `);
 
     return { counts, digests, integrity: integrity.rows[0] };
-  } finally {
-    await client.end();
+}
+
+export async function snapshot(connectionString: string) {
+  const client = new Client({ connectionString });
+  await client.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const result = await collectSnapshot(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) { await client.query("ROLLBACK").catch(() => {}); throw error; }
+  finally { await client.end(); }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const sourceUrl = process.env.SOURCE_DATABASE_URL;
+  const restoreUrl = process.env.RESTORE_DATABASE_URL;
+  if (!sourceUrl || !restoreUrl) throw new Error("SOURCE_DATABASE_URL and RESTORE_DATABASE_URL are required.");
+  const source = await snapshot(sourceUrl);
+  const restored = await snapshot(restoreUrl);
+  if (JSON.stringify(source) !== JSON.stringify(restored)) {
+    throw new Error("Backup restore financial evidence mismatch.");
   }
+  console.log(JSON.stringify({ status: "ok", tablesVerified: tables.length, rowsVerified: Object.values(source.counts).reduce((sum, count) => sum + count, 0) }));
 }
-
-const source = await snapshot(sourceUrl);
-const restored = await snapshot(restoreUrl);
-
-if (JSON.stringify(source) !== JSON.stringify(restored)) {
-  console.error("Source snapshot:", source);
-  console.error("Restored snapshot:", restored);
-  throw new Error("Backup restore verification failed.");
-}
-
-console.log(
-  JSON.stringify({
-    status: "ok",
-    tablesVerified: tables.length,
-    source,
-  }),
-);
