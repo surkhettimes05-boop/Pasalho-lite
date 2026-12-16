@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { InputVatEligibility, PaymentMethod, Prisma, ReturnSourceType, Role, TaxClassification } from "@/generated/prisma/client";
@@ -549,6 +549,41 @@ describe("fiscal review foundation", () => {
       expect((await getCbmsReviewDashboard(owner)).rows.find((row) => row.id === outbox.id)?.status).toBe("UNRESOLVED");
       await expect(getCbmsReviewDashboard(cashier)).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
     } finally { await mock.close(); }
+  }, 15_000);
+
+  it("recovers a killed worker after restart without retransmitting its ambiguous claim", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    process.env.CBMS_SIMULATION_ENABLED = "true";
+    const sold = await finalizeSale(cashier, input("cbms-crash"));
+    const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
+    const child = spawn(process.execPath, ["--import", "tsx", "scripts/cbms-crash-worker.ts"], {
+      cwd: process.cwd(), env: { ...process.env, CBMS_SIMULATION_ENABLED: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Synthetic worker did not claim an outbox row.")), 7_000);
+        child.stdout.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("CBMS_CLAIMED")) { clearTimeout(timer); resolve(); }
+        });
+        child.once("error", reject);
+        child.once("exit", (code) => reject(new Error(`Synthetic worker exited before claim: ${code}`)));
+      });
+    } finally {
+      await new Promise<void>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+        child.once("exit", () => resolve());
+        child.kill();
+      });
+    }
+    const row = await prisma.cbmsReviewOutbox.findUniqueOrThrow({ where: { invoiceId: invoice.id } });
+    expect(row.status).toBe("IN_FLIGHT");
+    expect(await recoverExpiredCbmsClaims(new Date(Date.now() + 31_000))).toBe(1);
+    expect((await prisma.cbmsReviewOutbox.findUniqueOrThrow({ where: { id: row.id } })).status).toBe("UNRESOLVED");
+    expect((await prisma.cbmsReviewAttempt.findMany({ where: { outboxId: row.id } })).map((entry) => entry.event).sort())
+      .toEqual(["RESULT", "STARTED"]);
+    expect(await processCbmsReviewQueue({ send: async () => ({ kind: "ACKNOWLEDGED", code: "MOCK_OK" }) }, 1)).toHaveLength(0);
   }, 15_000);
 
   it("preserves CBMS attempts and reviews for backup restoration", async () => {
