@@ -1,5 +1,7 @@
 # Cloudflare Workers Deployment
 
+> **Stage 4C acceptance warning (2026-12-16): this guide is not a verified deployment procedure for the current branch.** The OpenNext/Wrangler files and npm scripts described below are absent from the repository, and the Cloudflare preview check fails without a diagnostic build log available in GitHub. Do not run these steps against a live Worker or infer that the failed build was caused by a particular missing file. First obtain the provider build log, then validate a compatible adapter, PostgreSQL connectivity, migrations, connection limits and backup/recovery in a disposable nonproduction environment. See [Stage 4C hosting and recovery acceptance](ird-billing/STAGE-4C-HOSTING-SECURITY-RECOVERY.md).
+
 Pasalho Lite can run on Cloudflare Workers through the OpenNext Cloudflare adapter while keeping the existing Next.js application, Prisma ORM, and PostgreSQL database.
 
 This deployment path does **not** change Pasalho business workflows or data semantics.

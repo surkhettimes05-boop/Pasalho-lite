@@ -30,7 +30,13 @@ try {
   if (response.status !== 503 || body.status !== "degraded" || body.database !== "unavailable") {
     throw new Error(`Database outage health response was ${response.status}: ${JSON.stringify(body)}`);
   }
-  console.log(JSON.stringify({ status: "verified-database-outage-health", httpStatus: response.status, body }));
+  const ready = await fetch(`http://127.0.0.1:${port}/api/ready`, { signal: AbortSignal.timeout(2000) });
+  const readyBody = await ready.json();
+  if (ready.status !== 503 || readyBody.status !== "not_ready" || readyBody.database !== "unavailable") {
+    throw new Error(`Database outage readiness response was ${ready.status}: ${JSON.stringify(readyBody)}`);
+  }
+  console.log(JSON.stringify({ status: "verified-database-outage-health", healthStatus: response.status,
+    readinessStatus: ready.status, health: body, readiness: readyBody }));
 } finally {
   child.kill();
 }
