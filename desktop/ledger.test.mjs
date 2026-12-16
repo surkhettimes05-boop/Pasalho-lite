@@ -193,3 +193,19 @@ test('refuses to synchronize a locally altered signed receipt or financial row',
     } finally { ledger.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('storage exhaustion rolls back the entire local cash sale', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-full-'));
+  try {
+    const ledger = new DesktopLedger(join(dir, 'ledger.sqlite'));
+    try {
+      const snapshot = fixture(), keys = generateTerminalKey();
+      snapshot.products = Array.from({ length: 100 }, (_, index) => ({ ...snapshot.products[0], productId: randomUUID(), sku: `FULL-${index}` }));
+      ledger.provision(snapshot, keys.privateKeyPem, 'terminal passphrase 123');
+      const pageCount = ledger.db.prepare('PRAGMA page_count').get().page_count;
+      ledger.db.exec(`PRAGMA max_page_count=${pageCount}`);
+      assert.throws(() => ledger.finalize({ transactionId: randomUUID(), items: snapshot.products.map((product) => ({ productId: product.productId, quantity: 1 })), tenderedCents: 1_250_000 }));
+      for (const table of ['sale', 'sale_item', 'cash_payment', 'inventory_movement', 'outbox', 'audit']) assert.equal(ledger.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
+    } finally { ledger.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

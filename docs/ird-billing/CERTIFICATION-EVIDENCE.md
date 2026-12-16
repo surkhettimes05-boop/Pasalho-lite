@@ -252,7 +252,8 @@ migrations**, full application suite **31 files / 190 tests passed**, focused
 offline PostgreSQL suite **8/8 passed**, restricted fiscal runtime integration
 **24/24 passed**, historical upgrade **18 tables preserved**, shared numbering
 proof **1/1 passed**, browser offline E2E **2/2 passed**, desktop unit tests
-**13/13 passed**, Electron runtime smoke **3/3 passed**, and authenticated
+**14/14 passed**, including simulated SQLite storage exhaustion rollback;
+Electron runtime smoke **3/3 passed**, and authenticated
 offline HTTP E2E passed its authorization, replay and owner resolution probes.
 The nonempty PostgreSQL backup/restore matched **41 table counts and financial
 digests**, including an offline terminal, snapshot and unresolved signed
