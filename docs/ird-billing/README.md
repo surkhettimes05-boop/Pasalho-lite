@@ -1,5 +1,7 @@
 # PASALHO Lite official billing: review only
 
+The [Stage 4E application preparation package](STAGE-4E-CERTIFICATION-PACKAGE.md) indexes the official-source traceability matrix, separate [software listing](IRD-SOFTWARE-LISTING-PACKAGE.md) and [taxpayer permission](IRD-TAXPAYER-PERMISSION-PACKAGE.md) drafts, [synthetic demonstration](IRD-DEMONSTRATION-SCRIPT.md), [Nepal hosting decision](NEPAL-HOSTING-DECISION.md), [founder actions](FOUNDER-ACTION-CHECKLIST.md), and [release go/no-go](RELEASE-GO-NO-GO.md). None is an approval or authorizes official issuance.
+
 One checkout, one official invoice per sale is the target. This branch does not issue an official invoice or connect to CBMS. The existing POS and OFF references are internal transaction identifiers and remain unchanged. Both currently printable receipts are marked as not official tax invoices, including after offline sync.
 
 ## Stage 3A persistent foundation
