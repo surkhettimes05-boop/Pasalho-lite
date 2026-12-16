@@ -71,6 +71,9 @@ try {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
   } else if (process.argv.includes("--capacity")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/catalog-capacity-test.ts"], environment);
+  } else if (process.argv.includes("--api-auth")) {
+    run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t", "captures configurable identities"], environment);
+    run(["scripts/fiscal-api-auth-e2e.mjs"], environment);
   } else {
     const testArgs = process.argv.slice(2).filter((argument) => argument !== "--" && argument !== "--capacity" && argument !== "--restore");
     run(["node_modules/vitest/vitest.mjs", "run", ...testArgs], environment);

@@ -1024,9 +1024,11 @@ model AuditLog {
   beforeData  Json?
   afterData   Json?
   metadata    Json?
+  reviewSignalCode String?
   actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
 
   @@index([entityType, entityId, createdAt])
   @@index([actorUserId])
+  @@index([reviewSignalCode, createdAt])
 }

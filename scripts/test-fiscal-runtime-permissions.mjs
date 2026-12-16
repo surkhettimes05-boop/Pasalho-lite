@@ -73,13 +73,18 @@ try {
              has_table_privilege(current_user, '"FiscalReviewPrintEvent"', 'UPDATE') AS print_update,
              has_table_privilege(current_user, '"FiscalReviewNote"', 'INSERT') AS note_insert,
              has_table_privilege(current_user, '"FiscalReviewNote"', 'DELETE') AS note_delete,
+             has_table_privilege(current_user, '"AuditLog"', 'INSERT') AS audit_insert,
+             has_table_privilege(current_user, '"AuditLog"', 'UPDATE') AS audit_update,
+             has_table_privilege(current_user, '"CashMovement"', 'DELETE') AS cash_delete,
+             has_table_privilege(current_user, '"InventoryMovement"', 'DELETE') AS movement_delete,
              has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
     `);
     if (!permissions.invoice_insert || permissions.invoice_update || permissions.item_delete ||
         permissions.series_update || permissions.rate_update || permissions.adjustment_delete ||
         !permissions.document_insert || permissions.document_update || !permissions.profile_insert ||
         permissions.profile_delete || !permissions.print_insert || permissions.print_update ||
-        !permissions.note_insert || permissions.note_delete ||
+        !permissions.note_insert || permissions.note_delete || !permissions.audit_insert ||
+        permissions.audit_update || permissions.cash_delete || permissions.movement_delete ||
         permissions.migration_insert || permissions.schema_create) {
       throw new Error('Fiscal runtime role permissions do not match the restricted grant plan.');
     }
@@ -87,6 +92,7 @@ try {
       ['UPDATE "FiscalSeries" SET "lastNumber" = 99', '42501'],
       ['DELETE FROM "FiscalInvoice"', '42501'],
       ['UPDATE "FiscalReviewDocument" SET "sha256" = repeat(\'a\', 64)', '42501'],
+      ['DELETE FROM "AuditLog"', '42501'],
       ['CREATE TABLE fiscal_runtime_forbidden(id int)', '42501'],
     ]) {
       try {

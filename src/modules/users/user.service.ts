@@ -46,8 +46,6 @@ export async function createStaffUser(
           entityType: "User",
           entityId: user.id,
           afterData: {
-            name: user.name,
-            email: user.email,
             role: user.role,
             active: user.active,
           },
@@ -165,7 +163,8 @@ export async function updateStaffUserAccess(
   );
 }
 
-export async function getUsersAndAudit(page = 1, pageSize = 100) {
+export async function getUsersAndAudit(actor: SessionUser, page = 1, pageSize = 100) {
+  assertRole(actor.role, [Role.OWNER_ADMIN]);
   const normalizedPage = Math.max(1, page);
   const normalizedPageSize = Math.min(Math.max(pageSize, 1), 100);
 
@@ -205,4 +204,11 @@ export async function getUsersAndAudit(page = 1, pageSize = 100) {
     pageSize: normalizedPageSize,
     totalPages: Math.max(1, Math.ceil(auditTotal / normalizedPageSize)),
   };
+}
+
+export async function getFinancialReviewSignals(actor: SessionUser, limit = 30) {
+  assertRole(actor.role, [Role.OWNER_ADMIN]);
+  return prisma.auditLog.findMany({ where: { reviewSignalCode: { not: null } },
+    orderBy: { createdAt: "desc" }, take: Math.min(Math.max(limit, 1), 100),
+    include: { actor: { select: { name: true } } } });
 }

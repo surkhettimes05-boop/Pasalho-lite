@@ -55,7 +55,7 @@ export async function createTaxRateVersion(
     if (latest && input.effectiveFrom <= latest.effectiveFrom) {
       throw new BusinessError("TAX_RATE_DATE_CONFLICT", "A rate version must start after the previous version.");
     }
-    return tx.taxRateVersion.create({ data: {
+    const created = await tx.taxRateVersion.create({ data: {
       classification: input.classification,
       version: (latest?.version ?? 0) + 1,
       effectiveFrom: input.effectiveFrom,
@@ -63,5 +63,10 @@ export async function createTaxRateVersion(
       evidence,
       configuredByUserId: actor.id,
     } });
+    await tx.auditLog.create({ data: { actorUserId: actor.id, action: "TAX_RATE_VERSION_CREATED",
+      entityType: "TaxRateVersion", entityId: created.id,
+      afterData: { classification: created.classification, version: created.version,
+        effectiveFrom: created.effectiveFrom.toISOString(), ratePercent: created.ratePercent.toFixed(4), evidence: created.evidence } } });
+    return created;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

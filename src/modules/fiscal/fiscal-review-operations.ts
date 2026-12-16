@@ -22,19 +22,33 @@ export async function configureReviewProfile(actor: SessionUser, input: {
     const store = await tx.location.findUnique({ where: { id: input.storeLocationId } });
     if (!store || store.type !== "STORE") throw new BusinessError("FISCAL_PROFILE_STORE", "Review profile requires a store.");
     const latest = await tx.fiscalReviewProfile.findFirst({ where: { storeLocationId: store.id }, orderBy: { version: "desc" } });
-    return tx.fiscalReviewProfile.create({ data: {
+    const created = await tx.fiscalReviewProfile.create({ data: {
       storeLocationId: store.id, version: (latest?.version ?? 0) + 1,
       sellerName: input.sellerName.trim(), sellerPan: clean(input.sellerPan), sellerVat: clean(input.sellerVat),
       branchLabel: clean(input.branchLabel), fiscalYearLabel: clean(input.fiscalYearLabel),
       address: clean(input.address), phone: clean(input.phone), configuredByUserId: actor.id,
     } });
+    await tx.auditLog.create({ data: { actorUserId: actor.id, action: "FISCAL_REVIEW_PROFILE_CONFIGURED",
+      entityType: "FiscalReviewProfile", entityId: created.id,
+      afterData: { storeLocationId: store.id, version: created.version, sellerName: created.sellerName,
+        sellerPanPresent: !!created.sellerPan, sellerVatPresent: !!created.sellerVat,
+        branchLabel: created.branchLabel, fiscalYearLabel: created.fiscalYearLabel } } });
+    return created;
   });
 }
 
 export async function configureReviewBuyer(actor: SessionUser, customerId: string, pan: string | null, vat: string | null) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
   if ((pan?.length ?? 0) > 100 || (vat?.length ?? 0) > 100) throw new BusinessError("FISCAL_BUYER_INVALID", "Buyer ID is too long.");
-  return prisma.customer.update({ where: { id: customerId }, data: { reviewPan: clean(pan), reviewVat: clean(vat) } });
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { reviewPan: true, reviewVat: true } });
+    const updated = await tx.customer.update({ where: { id: customerId }, data: { reviewPan: clean(pan), reviewVat: clean(vat) } });
+    await tx.auditLog.create({ data: { actorUserId: actor.id, action: "FISCAL_REVIEW_BUYER_IDS_UPDATED",
+      entityType: "Customer", entityId: customerId,
+      beforeData: { panPresent: !!before.reviewPan, vatPresent: !!before.reviewVat },
+      afterData: { panPresent: !!updated.reviewPan, vatPresent: !!updated.reviewVat } } });
+    return updated;
+  });
 }
 
 export async function captureReviewCreditForReturn(tx: Prisma.TransactionClient, returnId: string, actorUserId: string) {
@@ -56,9 +70,14 @@ export async function captureReviewCreditForReturn(tx: Prisma.TransactionClient,
     adjustments: adjustments.map((item) => ({ returnItemId: item.returnItemId, gross: item.grossAdjustment.toFixed(2),
       taxBase: item.taxBaseAdjustment.toFixed(2), taxAmount: item.taxAmountAdjustment.toFixed(2) })).sort((a, b) => a.returnItemId.localeCompare(b.returnItemId)),
   };
-  return tx.fiscalReviewNote.create({ data: { invoiceId: invoice.id, returnId, requestKey: `return:${returnId}`,
+  const note = await tx.fiscalReviewNote.create({ data: { invoiceId: invoice.id, returnId, requestKey: `return:${returnId}`,
     kind: "CREDIT", grossAmount: gross, taxBase: base, taxAmount: tax, reason: returned.reason,
     snapshot, sha256: reviewHash(snapshot), actorUserId } });
+  await tx.auditLog.create({ data: { actorUserId, action: "FISCAL_REVIEW_CREDIT_CAPTURED",
+    entityType: "FiscalReviewNote", entityId: note.id,
+    afterData: { invoiceId: invoice.id, returnId, grossAmount: gross.toFixed(2),
+      taxBase: base.toFixed(2), taxAmount: tax.toFixed(2), reason: returned.reason } } });
+  return note;
 }
 
 export async function createReviewDebitNote(actor: SessionUser, input: {
@@ -88,9 +107,14 @@ export async function createReviewDebitNote(actor: SessionUser, input: {
     const snapshot = { version: 1, marking: "NOT A TAX INVOICE", kind: "DEBIT", invoiceId: invoice.id,
       originalInternalNumber: invoice.internalNumber, grossAmount: gross.toFixed(2), taxBase: base.toFixed(2),
       taxAmount: tax.toFixed(2), reason: input.reason.trim() };
-    return tx.fiscalReviewNote.create({ data: { invoiceId: invoice.id, requestKey: input.requestKey, kind: "DEBIT",
+    const note = await tx.fiscalReviewNote.create({ data: { invoiceId: invoice.id, requestKey: input.requestKey, kind: "DEBIT",
       grossAmount: gross, taxBase: base, taxAmount: tax, reason: input.reason.trim(), snapshot,
       sha256: reviewHash(snapshot), actorUserId: actor.id } });
+    await tx.auditLog.create({ data: { actorUserId: actor.id, action: "FISCAL_REVIEW_DEBIT_CREATED",
+      entityType: "FiscalReviewNote", entityId: note.id,
+      afterData: { invoiceId: invoice.id, grossAmount: gross.toFixed(2), taxBase: base.toFixed(2),
+        taxAmount: tax.toFixed(2), reason: input.reason.trim() } } });
+    return note;
   });
 }
 

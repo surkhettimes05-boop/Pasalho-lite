@@ -37,10 +37,11 @@ try {
     await admin.query(`REVOKE CREATE ON SCHEMA public FROM ${r}`);
     await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${r}`);
     await admin.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${r}`);
-    await admin.query(`REVOKE ALL ON TABLE "_prisma_migrations", "FiscalSeries", "FiscalInvoice", "FiscalInvoiceItem", "TaxRateVersion", "FiscalTaxReturnAdjustment", "FiscalReviewProfile", "FiscalReviewDocument", "FiscalReviewPrintEvent", "FiscalReviewNote" FROM ${r}`);
+    await admin.query(`REVOKE ALL ON TABLE "_prisma_migrations", "FiscalSeries", "FiscalInvoice", "FiscalInvoiceItem", "TaxRateVersion", "FiscalTaxReturnAdjustment", "FiscalReviewProfile", "FiscalReviewDocument", "FiscalReviewPrintEvent", "FiscalReviewNote", "AuditLog", "CashMovement", "InventoryMovement" FROM ${r}`);
     await admin.query(`GRANT SELECT ON TABLE "FiscalSeries" TO ${r}`);
     await admin.query(`GRANT SELECT, INSERT ON TABLE "FiscalInvoice", "FiscalInvoiceItem", "TaxRateVersion", "FiscalTaxReturnAdjustment" TO ${r}`);
     await admin.query(`GRANT SELECT, INSERT ON TABLE "FiscalReviewProfile", "FiscalReviewDocument", "FiscalReviewPrintEvent", "FiscalReviewNote" TO ${r}`);
+    await admin.query(`GRANT SELECT, INSERT ON TABLE "AuditLog", "CashMovement", "InventoryMovement" TO ${r}`);
     const { rows: [rights] } = await admin.query(`
       SELECT has_schema_privilege($1, 'public', 'CREATE') AS schema_create,
              has_database_privilege($1, current_database(), 'CREATE') AS database_create,
@@ -53,12 +54,16 @@ try {
              has_table_privilege($1, '"FiscalTaxReturnAdjustment"', 'DELETE') AS adjustment_delete,
              has_table_privilege($1, '"FiscalReviewDocument"', 'UPDATE') AS document_update,
              has_table_privilege($1, '"FiscalReviewNote"', 'DELETE') AS note_delete,
+             has_table_privilege($1, '"AuditLog"', 'UPDATE') AS audit_update,
+             has_table_privilege($1, '"CashMovement"', 'DELETE') AS cash_delete,
+             has_table_privilege($1, '"InventoryMovement"', 'DELETE') AS movement_delete,
              has_table_privilege($1, '"_prisma_migrations"', 'INSERT') AS migration_insert,
              has_table_privilege($1, '"FiscalInvoice"', 'INSERT') AS invoice_insert
     `, [runtimeRole]);
     if (rights.schema_create || rights.database_create || rights.series_update ||
         rights.invoice_update || rights.invoice_delete || rights.item_update ||
         rights.item_delete || rights.rate_update || rights.adjustment_delete || rights.document_update || rights.note_delete ||
+        rights.audit_update || rights.cash_delete || rights.movement_delete ||
         rights.migration_insert || !rights.invoice_insert) {
       throw new Error('Runtime role still has migration or fiscal mutation privileges.');
     }

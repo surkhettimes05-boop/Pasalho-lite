@@ -703,9 +703,11 @@ export async function processReturn(
               },
               metadata: {
                 sourceReference: source.reference,
+                reason: record.reason,
                 refundWithoutGoods:
                   parsed.items.some((item) => !item.physicallyReturned),
               },
+              reviewSignalCode: parsed.items.some((item) => !item.physicallyReturned) ? "REFUND_WITHOUT_GOODS" : null,
             },
           });
 

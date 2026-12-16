@@ -66,6 +66,69 @@ The production audit gate remains in CI, and CI now also fails on high or
 critical findings in the full root dependency tree. No forced upgrade or
 audit suppression was used. The six moderate Squirrel findings above remain.
 
+## Stage 3D security and audit review
+
+This remains an internal review build with official fiscal issuance disabled. The V1
+permission matrix defines `OWNER_ADMIN`, `CASHIER_STORE`, and historical
+`WAREHOUSE_STAFF`. There are no separately defined Manager or audit-user roles;
+Owner/Admin is the authorized audit viewer. Adding those roles needs a product
+decision and permission matrix change. POS sale and ordinary referenced returns
+remain available to Cashier/Store. Owner/Admin alone may configure tax rates and
+review identities, create review debit notes, adjust stock, reopen a close, or
+override a refund when goods are absent. The existing strict POS command rejects
+client-supplied price, discount and membership-tier fields. Review invoice export
+is authenticated and read-only; a direct HTTP probe checks unauthenticated,
+expired, warehouse, missing-document and wrong-method requests.
+
+The Stage 3D additive migration indexes a nullable review-signal code on the
+existing append-only `AuditLog`. It adds TRUNCATE guards to `AuditLog`,
+`CashMovement`, and `InventoryMovement`, whose UPDATE/DELETE guards predated this
+stage. Invoice, line, document, note, tax rate, series and print-event protections
+remain in force. Fiscal capture, review profile and buyer-ID changes, credit/debit
+notes, tax-rate creation, stock adjustment, refund without goods, cash discrepancy
+and daily-close reopening now write or enrich transaction-bound audit evidence.
+Financial review signals are Owner/Admin-only and use neutral codes; they do not
+declare employee misconduct. Audit snapshots omit passwords, session tokens and
+buyer PAN/VAT values. Cash variance records the expected and counted totals and
+the operator's note. Cashier/Store may record ordinary expenses and drawer opening;
+manual payouts and exceptional cash corrections now require Owner/Admin because
+no policy has granted Cashier/Store that optional authority. Such outflows are
+review signals. The runtime PostgreSQL role receives SELECT/INSERT only on
+audit, cash and stock movement records, and remains separate from the migration
+role. Database owners still require independent operational controls.
+
+Session tokens are random, stored as HMAC digests and sent in HttpOnly,
+SameSite=Strict cookies (Secure and `__Host-` named in production). Requests
+recheck session expiry, active-user status and current database role. Next.js
+Server Actions compare Origin with Host or X-Forwarded-Host for CSRF; the
+application's fiscal export route is GET-only and read-only. Login throttling now
+uses the normalized account key so a spoofed forwarded IP cannot rotate buckets.
+It is still process-local; multiple application instances do not share failure
+counts, and targeted attempts may temporarily block an account. A durable shared
+throttle and trusted-proxy policy remain release security work. Operational logs
+emit IDs and error categories, not credentials; application exceptions and
+infrastructure logs still need deployment review. Buyer IDs and original review
+documents remain sensitive and require restricted backup/export access.
+
+Disposable local evidence: 25 migrations; the complete application suite passed
+**30 files / 178 tests** with two Vitest workers. A first unconstrained local
+attempt lost one Windows worker without an assertion failure; its 162 passing
+tests are not counted as a pass. The restricted runtime role passed **17 fiscal
+tests**; the historical upgrade preserved **18 tables** without backfill; a
+nonempty backup/restore matched **34 table counts**, audit/cash/stock and fiscal
+row digests, **31 audit rows**, **3 cash movements**, **10 inventory movements**,
+and **1 financial review signal**. The direct HTTP probe passed **5 negative
+requests and 1 authorized export** in a disposable database. Prisma validation,
+TypeScript and lint passed (one pre-existing unused-type warning). Production
+dependencies have **0 audit findings**; the full root audit retains **1 moderate
+`semver` 6 finding** in development tooling. Compatible `semver` 7 users under
+`sharp` and `is-bun-module` now resolve to 7.8.6. The remaining `semver` 6
+consumers cannot take 7.8.6 without a major API change. The Windows Squirrel
+chain retains **6 moderate** findings because current `electron-winstaller`
+still requires legacy `glob` and `rimraf`; forcing Forge 7.3.0 would be a
+breaking downgrade. Both root and desktop high-severity audit gates remain
+enabled. CI and Windows package evidence for this commit appear in PR #41.
+
 ## Filing packet to prepare after the technical checks
 
 1. For **software listing**: exact release/version, producer identity and responsibilities, user and operations manuals, architecture/data and hosting diagrams, security test report from an acceptable assessor, sample outputs and demonstration evidence, plus the current listing form and declaration.

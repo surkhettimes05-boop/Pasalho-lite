@@ -184,6 +184,9 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Fiscal review HTTP authorization bypass checks
+        run: node scripts/fiscal-api-auth-e2e.mjs
+
       - name: Offline cash reconciliation HTTP end-to-end
         env:
           MODERN_PRICING_SERVICE_TOKEN: ci-offline-pricing-token-with-sufficient-length

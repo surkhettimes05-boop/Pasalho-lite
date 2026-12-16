@@ -40,4 +40,11 @@ describe("login rate limiter", () => {
     expect(checkLoginRateLimit(key, 20_000).allowed).toBe(false);
     expect(checkLoginRateLimit(key, 20_000 + 15 * 60 * 1000 + 1).allowed).toBe(true);
   });
+
+  it("does not let a caller rotate the bucket with forwarded IP headers", () => {
+    const key = getLoginRateLimitKey("OWNER@EXAMPLE.COM", "198.51.100.1");
+    for (let i = 0; i < 5; i += 1) recordLoginFailure(key, 30_000);
+    const rotated = getLoginRateLimitKey("owner@example.com", "203.0.113.50");
+    expect(checkLoginRateLimit(rotated, 30_000).allowed).toBe(false);
+  });
 });

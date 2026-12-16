@@ -93,5 +93,10 @@ export async function captureFiscalReviewInvoice(
     },
   });
   await captureReviewDocument(tx, invoice.id);
+  await tx.auditLog.create({ data: {
+    actorUserId, action: "FISCAL_REVIEW_INVOICE_CAPTURED", entityType: "FiscalInvoice", entityId: invoice.id,
+    afterData: { saleId: sale.id, seriesId: series.id, internalNumber: invoice.internalNumber,
+      total: invoice.total.toFixed(2), taxBase: invoice.taxBase?.toFixed(2), taxAmount: invoice.taxAmount?.toFixed(2) },
+  } });
   return invoice;
 }
