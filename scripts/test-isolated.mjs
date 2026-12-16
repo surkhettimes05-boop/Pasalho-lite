@@ -40,6 +40,10 @@ try {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
     run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t",
       "captures configurable identities|records reprints|bounds debit notes|persists one export audit|preserves CBMS attempts and reviews"], environment);
+    // Canonical E2E closes today's cash day; retain an unresolved, signed offline
+    // submission in the restore fixture without attempting to post into that day.
+    run(["node_modules/vitest/vitest.mjs", "run", "tests/offline-pos.integration.test.ts", "-t",
+      "requires review when the assigned cashier loses permission"], environment);
     const pgEnvironment = { ...environment, PGPASSWORD: decodeURIComponent(source.password) };
     const connection = [
       "--host", source.hostname,

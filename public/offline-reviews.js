@@ -10,6 +10,7 @@
       const response = await fetch("/api/offline/reviews", { credentials: "same-origin", cache: "no-store" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.code || "Review list unavailable");
+      document.getElementById("summary").textContent = `Received: ${body.summary.synchronized} synchronized · ${body.summary.refunded} cash refunded · ${body.summary.stockConflicts} stock conflicts · ${body.summary.unresolved} unresolved. Terminal-only pending: unknown.`;
       list.replaceChildren();
       if (!body.reviews.length) list.append(node("p", "No offline cash reviews."));
       for (const review of body.reviews) {

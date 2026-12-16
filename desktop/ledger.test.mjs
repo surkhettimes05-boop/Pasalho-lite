@@ -177,3 +177,19 @@ test('signed offline receipt rejects altered financial payload and wrong termina
     } finally { ledger.close(); }
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('refuses to synchronize a locally altered signed receipt or financial row', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-tamper-'));
+  try {
+    const ledger = new DesktopLedger(join(dir, 'ledger.sqlite'));
+    try {
+      const snapshot = fixture(), keys = generateTerminalKey();
+      ledger.provision(snapshot, keys.privateKeyPem, 'terminal passphrase 123');
+      const sale = ledger.finalize({ transactionId: randomUUID(), items: [{ productId: snapshot.products[0].productId, quantity: 1 }], tenderedCents: 12500 });
+      ledger.db.exec('DROP TRIGGER immutable_payment_update');
+      ledger.db.prepare('UPDATE cash_payment SET amount_cents=1 WHERE sale_id=?').run(sale.payload.transactionId);
+      assert.throws(() => ledger.pending(), /ledger mismatch/);
+      assert.throws(() => ledger.status(), /ledger mismatch/);
+    } finally { ledger.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

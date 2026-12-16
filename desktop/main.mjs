@@ -26,6 +26,7 @@ if (process.env.NODE_ENV === 'test' && process.env.PASALHO_DESKTOP_TEST_DIR) {
 const oneInstance = process.env.NODE_ENV === 'test' ? true : app.requestSingleInstanceLock();
 if (!oneInstance) app.quit();
 let window, ledger, ledgerError, backendUrl;
+let backendReachable = false, lastSyncError = null, syncPromise = null;
 let buildCommit = 'unknown';
 const authPartition = 'persist:pasalho-auth';
 const authSession = () => session.fromPartition(authPartition);
@@ -81,7 +82,7 @@ function receiptHtml(sale) {
   if (!snap) throw new Error('Historical product snapshot is missing. Stop printing and investigate the ledger.');
   const products = new Map(snap.products.map((item) => [item.productId, item]));
   const lines = p.items.map((item) => `<tr><td>${escapeHtml(products.get(item.productId)?.name || item.productId)} × ${item.quantity}</td><td>Rs ${(item.lineTotalCents / 100).toFixed(2)}</td></tr>`).join('');
-  return `<!doctype html><meta charset="utf-8"><style>body{font:12px monospace;width:72mm;margin:3mm}table{width:100%}td:last-child{text-align:right}hr{border:0;border-top:1px dashed #333}</style><h2>PASALHO</h2><p>${escapeHtml(snap.storeName)}<br>${escapeHtml(p.receiptNumber)}<br>${escapeHtml(p.createdAt)}<br>Cashier: ${escapeHtml(snap.cashierName)}</p><hr><table>${lines}</table><hr><p>Tax inclusive regular prices. No separate tax calculated.</p><h2>Total: Rs ${(p.subtotalCents / 100).toFixed(2)}</h2><p>Cash: Rs ${(p.payment.tenderedCents / 100).toFixed(2)}<br>Change: Rs ${((p.payment.tenderedCents - p.subtotalCents) / 100).toFixed(2)}</p><strong>${sale.state === 'SYNCED' ? 'SERVER CONFIRMED' : sale.state === 'REFUNDED' ? 'CASH REFUND RECORDED' : 'OFFLINE · LOCALLY COMPLETED · PENDING SERVER CONFIRMATION'}</strong><p>Transaction ${escapeHtml(p.transactionId)}</p>`;
+  return `<!doctype html><meta charset="utf-8"><style>body{font:12px monospace;width:72mm;margin:3mm}table{width:100%}td:last-child{text-align:right}hr{border:0;border-top:1px dashed #333}</style><h2>PASALHO</h2><h2>NOT A TAX INVOICE</h2><p>${escapeHtml(snap.storeName)}<br>${escapeHtml(p.receiptNumber)}<br>Captured locally: ${escapeHtml(p.createdAt)}<br>Cashier: ${escapeHtml(snap.cashierName)}</p><hr><table>${lines}</table><hr><p>Tax inclusive regular prices. No separate tax calculated on this terminal.</p><h2>Total: Rs ${(p.subtotalCents / 100).toFixed(2)}</h2><p>Cash: Rs ${(p.payment.tenderedCents / 100).toFixed(2)}<br>Change: Rs ${((p.payment.tenderedCents - p.subtotalCents) / 100).toFixed(2)}</p><strong>${sale.state === 'SYNCED' ? 'SERVER CONFIRMED' : sale.state === 'REFUNDED' ? 'CASH REFUND RECORDED' : 'OFFLINE · LOCALLY COMPLETED · PENDING SERVER CONFIRMATION'}</strong><p>Transaction ${escapeHtml(p.transactionId)}</p>`;
 }
 
 async function printReceipt(id) {
@@ -95,19 +96,35 @@ async function printReceipt(id) {
   } finally { printer.destroy(); }
 }
 
-async function syncSales(includeReview = false) {
+async function performSync(includeReview) {
   const db = requireLedger();
   let processed = 0;
   for (const sale of db.pending(includeReview)) {
     const result = await api('/api/offline/sync', 'POST', { payload: sale.payload, signature: sale.signature });
     db.acknowledge(sale.id, result);
+    lastSyncError = null;
     processed++;
   }
   return { processed, status: db.status() };
 }
 
+function syncSales(includeReview = false) {
+  if (syncPromise) return syncPromise;
+  syncPromise = performSync(includeReview).finally(() => { syncPromise = null; });
+  return syncPromise;
+}
+
+async function checkBackendAndSync() {
+  if (!backendUrl || !ledger) { backendReachable = false; return; }
+  try { backendReachable = (await api('/api/ready')).ok; }
+  catch { backendReachable = false; }
+  if (!backendReachable || !ledger.status().unlocked || syncPromise || !ledger.status().counts.some((row) => row.state === 'PENDING_SYNC')) return;
+  try { await syncSales(false); }
+  catch (error) { lastSyncError = error instanceof Error ? error.message : 'Synchronization failed; receipt remains pending.'; }
+}
+
 function setupIpc() {
-  ipcMain.handle('pos:status', safe(() => ({ ...(ledger ? ledger.status() : { provisioned: false, unlocked: false, snapshot: null, counts: [], sales: [] }), backendUrl, buildCommit, ledgerError: ledgerError || null })));
+  ipcMain.handle('pos:status', safe(() => ({ ...(ledger ? ledger.status() : { provisioned: false, unlocked: false, snapshot: null, counts: [], sales: [] }), backendUrl, backendReachable, lastSyncError, buildCommit, ledgerError: ledgerError || null })));
   ipcMain.handle('pos:configure', safe((value) => {
     if (requireLedger().snapshot() && backendUrl) throw new Error('Backend cannot change after terminal provisioning.');
     const origin = normalizedBackend(value);
@@ -204,6 +221,8 @@ app.whenReady().then(() => {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.loadFile(join(import.meta.dirname, 'index.html'));
+  setInterval(() => { checkBackendAndSync().catch((error) => { lastSyncError = error instanceof Error ? error.message : 'Local reconciliation check failed.'; }); }, 15_000);
+  checkBackendAndSync().catch(() => {});
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) window.show(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

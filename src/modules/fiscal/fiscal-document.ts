@@ -9,7 +9,7 @@ export type ReviewDocument = {
   version: 1;
   marking: "NOT A TAX INVOICE";
   invoiceId: string; saleId: string; receiptNumber: string;
-  seriesKey: string; internalNumber: string; issuedAt: string; currency: string;
+  seriesKey: string; internalNumber: string; issuedAt: string; offlineCapturedAt?: string; currency: string;
   seller: { name: string; pan: string | null; vat: string | null; branch: string | null; fiscalYear: string | null; address: string | null; phone: string | null };
   buyer: { name: string | null; phone: string | null; pan: string | null; vat: string | null };
   lines: { saleItemId: string; sku: string; description: string; quantity: string; unitPrice: string; grossBeforeDiscount: string; discount: string; total: string; classification: TaxClassification; ratePercent: string; taxBase: string; taxAmount: string }[];
@@ -32,6 +32,11 @@ export function reviewHash(value: unknown): string {
 }
 
 const money = (value: Prisma.Decimal) => value.toFixed(2);
+const offlineCaptured = (sale: { pricingQuoteSnapshot: Prisma.JsonValue; finalizedAt: Date }) => {
+  const quote = sale.pricingQuoteSnapshot;
+  return quote && typeof quote === "object" && !Array.isArray(quote) && typeof quote.offlineSnapshotId === "string"
+    ? sale.finalizedAt.toISOString() : null;
+};
 
 export async function captureReviewDocument(tx: Prisma.TransactionClient, invoiceId: string) {
   const invoice = await tx.fiscalInvoice.findUniqueOrThrow({
@@ -55,7 +60,8 @@ export async function captureReviewDocument(tx: Prisma.TransactionClient, invoic
   const document: ReviewDocument = {
     version: 1, marking: "NOT A TAX INVOICE", invoiceId: invoice.id, saleId: invoice.saleId,
     receiptNumber: invoice.sale.receiptNumber, seriesKey: invoice.series.seriesKey,
-    internalNumber: String(invoice.internalNumber), issuedAt: invoice.saleFinalizedAt.toISOString(), currency: invoice.currency,
+    internalNumber: String(invoice.internalNumber), issuedAt: offlineCaptured(invoice.sale) ? invoice.capturedAt.toISOString() : invoice.saleFinalizedAt.toISOString(),
+    ...(offlineCaptured(invoice.sale) ? { offlineCapturedAt: invoice.saleFinalizedAt.toISOString() } : {}), currency: invoice.currency,
     seller: { name: profile?.sellerName ?? store.name, pan: profile?.sellerPan ?? null, vat: profile?.sellerVat ?? null,
       branch: profile?.branchLabel ?? null, fiscalYear: profile?.fiscalYearLabel ?? null,
       address: profile?.address ?? null, phone: profile?.phone ?? null },
@@ -104,7 +110,9 @@ export async function getReviewDocument(actor: SessionUser, invoiceId: string) {
   if (reviewHash(document) !== row.sha256 || document.invoiceId !== row.invoiceId ||
       document.total !== money(row.invoice.total) || document.internalNumber !== String(row.invoice.internalNumber) ||
       document.saleId !== row.invoice.saleId || document.receiptNumber !== row.invoice.sale.receiptNumber ||
-      document.seriesKey !== row.invoice.series.seriesKey || document.issuedAt !== row.invoice.saleFinalizedAt.toISOString() ||
+      document.seriesKey !== row.invoice.series.seriesKey ||
+      document.issuedAt !== (offlineCaptured(row.invoice.sale) ? row.invoice.capturedAt.toISOString() : row.invoice.saleFinalizedAt.toISOString()) ||
+      document.offlineCapturedAt !== (offlineCaptured(row.invoice.sale) ?? undefined) ||
       document.subtotal !== money(row.invoice.subtotal) || document.discountTotal !== money(row.invoice.discountTotal) ||
       document.taxBase !== money(row.invoice.taxBase!) || document.taxAmount !== money(row.invoice.taxAmount!) ||
       document.taxableBase !== row.invoice.items.filter((line) => line.taxClassification === "TAXABLE")

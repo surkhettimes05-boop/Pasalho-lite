@@ -27,6 +27,10 @@ const tables = [
   "LoyaltyAccount",
   "LoyaltyTransaction",
   "Sale",
+  "OfflineTerminal",
+  "OfflineSnapshot",
+  "OfflineSubmission",
+  "OfflineResolution",
   "FiscalSeries",
   "FiscalInvoice",
   "FiscalInvoiceItem",
@@ -62,8 +66,9 @@ async function snapshot(connectionString: string) {
         `SELECT COUNT(*)::int AS count FROM "${table}"`,
       );
       counts[table] = Number(result.rows[0].count);
-      if (table.startsWith("Fiscal") || table.startsWith("Cbms") || ["AuditLog", "CashMovement", "InventoryMovement"].includes(table)) {
-        const digest = await client.query(`SELECT md5(coalesce(string_agg(to_jsonb(t)::text, '' ORDER BY t.id), '')) AS digest FROM "${table}" t`);
+      if (table.startsWith("Fiscal") || table.startsWith("Cbms") || table.startsWith("Offline") || ["AuditLog", "CashMovement", "InventoryMovement"].includes(table)) {
+        const sortColumn = ["OfflineSubmission", "OfflineResolution"].includes(table) ? "transactionId" : "id";
+        const digest = await client.query(`SELECT md5(coalesce(string_agg(to_jsonb(t)::text, '' ORDER BY t."${sortColumn}"), '')) AS digest FROM "${table}" t`);
         digests[table] = digest.rows[0].digest;
       }
     }
@@ -90,6 +95,9 @@ async function snapshot(connectionString: string) {
         ,(SELECT COUNT(*)::text FROM "CbmsReviewOutbox") AS cbms_outbox_count
         ,(SELECT COUNT(*)::text FROM "CbmsReviewAttempt") AS cbms_attempt_count
         ,(SELECT COUNT(*)::text FROM "CbmsReviewEvent") AS cbms_review_count
+        ,(SELECT COUNT(*)::text FROM "OfflineSubmission") AS offline_submission_count
+        ,(SELECT COUNT(*)::text FROM "OfflineSubmission" WHERE status = 'SYNCED') AS offline_synced_count
+        ,(SELECT COUNT(*)::text FROM "OfflineResolution") AS offline_resolution_count
         ,(SELECT COUNT(*)::text FROM "AuditLog" WHERE "reviewSignalCode" IS NOT NULL) AS financial_review_signal_count
         ,(SELECT COUNT(*)::text FROM "Product" WHERE "taxClassification" = 'UNCLASSIFIED') AS unclassified_products
         ,(SELECT COUNT(*)::text FROM "PurchaseReceiptItem" WHERE "inputVatEligibility" = 'ELIGIBLE') AS eligible_purchase_lines

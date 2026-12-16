@@ -214,3 +214,63 @@ Migration 26 adds a one-to-one invoice outbox and append-only attempts and manua
 Local disposable verification: **26 migrations applied; 31 application test files / 189 tests passed**, including **24 fiscal/CBMS integration tests**. Restricted-runtime fiscal/CBMS integration passed **24 tests**, and the historical upgrade preserved **18 tables** without fiscal or transmission backfill. A separate test worker was terminated after claiming an outbox row; a subsequent invocation marked the expired claim unresolved without retransmission. A nonempty local backup/restore matched **37 table counts and digests**, including **4 outbox rows, 8 append-only attempts and 1 manual review event**. Root full and production dependency audits found **0 vulnerabilities**. Desktop audit retained **6 moderate** installer-chain findings with no high finding; **12 desktop unit tests and 2 Electron smoke tests passed**. The local build and guarded Windows packaging evidence, plus GitHub CI run links and exact commit, are recorded on draft PR #41 after verification.
 
 Regulatory gaps carried forward: supplier-charged VAT amount capture, legally claimable input credit, prescribed IRD reporting/export formats, current CBMS protocol and written approvals. Live connectivity, official issuance and filing remain blocked.
+
+## Stage 3G offline fiscal review reconciliation
+
+**REVIEW ONLY — NOT A TAX INVOICE.** The approved D-022 offline scope remains
+anonymous, whole-unit cash sales against an Owner/Admin approved eight-hour
+regular-price snapshot. No VAT amount is calculated on a terminal. The server
+adds review-only classification and rate identity to approved product snapshots;
+each local line carries the same metadata in its signed immutable payload.
+Missing or changed tax evidence, unclassified products under the fiscal review
+gate, changed current prices, expired/revoked authorization, future timestamps,
+closed cash days and insufficient stock require explicit review or conflict
+resolution. The original cash receipt is never repriced.
+
+An accepted sync posts sale, cash payment, inventory movements, fiscal review
+invoice, immutable tax/document snapshots, CBMS mock outbox and audit evidence
+in one serializable PostgreSQL transaction. The original device capture time
+remains on the sale and signed receipt. The review document separately records
+server capture time. A missing review series rolls back the whole posting;
+parallel terminals, duplicate requests and uncertain acknowledgments cannot
+create extra sale/payment/stock/fiscal rows. The review gate remains disabled
+by default and is restricted to test or staging. Official numbers and live
+CBMS transmission are disabled.
+
+The browser shell probes backend readiness, retries pending signed sales when
+open, blocks backward clock movement and marks provisional receipts prominently.
+The installed Windows register retains its fsynced SQLite WAL/outbox and
+encrypted independent backup. It now verifies signed local financial rows
+before synchronization, records acknowledgment evidence, polls backend
+readiness and automatically retries pending receipts after reconnect when
+unlocked and signed in. The Owner/Admin server dashboard counts received
+synced, refunded, conflicted and unresolved records; disconnected device-only
+pending counts are deliberately shown as unknown.
+
+Local disposable verification on the Stage 3G implementation: **26 unchanged
+migrations**, full application suite **31 files / 190 tests passed**, focused
+offline PostgreSQL suite **8/8 passed**, restricted fiscal runtime integration
+**24/24 passed**, historical upgrade **18 tables preserved**, shared numbering
+proof **1/1 passed**, browser offline E2E **2/2 passed**, desktop unit tests
+**13/13 passed**, Electron runtime smoke **3/3 passed**, and authenticated
+offline HTTP E2E passed its authorization, replay and owner resolution probes.
+The nonempty PostgreSQL backup/restore matched **41 table counts and financial
+digests**, including an offline terminal, snapshot and unresolved signed
+submission; SQLite encrypted backup/restore and 50-sale crash recovery passed
+desktop tests. Production build, Prisma validation and lint passed (one
+pre-existing unused-type warning). Root full and production dependency audits
+reported **0 vulnerabilities**. The desktop high-severity gate passed with
+**6 moderate** findings remaining in the legacy Squirrel installer chain.
+Windows packaging and GitHub CI results are linked from draft PR #41 after
+the PR-head run finishes.
+
+Limits and blockers: local SQLite transaction contents are protected by the
+Windows user profile and signed evidence, but the database file is not
+encrypted at rest; a compromised unlocked account can tamper with the device.
+Browser IndexedDB persistence is not a guarantee against device loss. An
+actual multi-terminal store outage, full disk/quota exhaustion, abrupt power
+loss on target hardware, independent backup handling and operator handover
+still need witnessed acceptance. Supplier-charged VAT amounts, legally
+claimable input credits, prescribed IRD reporting formats, current official
+CBMS protocol, statutory offline invoice/numbering rules and written approvals
+remain unverified. No official fiscal billing may be enabled from this stage.

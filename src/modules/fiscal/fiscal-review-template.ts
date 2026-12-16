@@ -32,7 +32,8 @@ export function renderReviewInvoice(document: ReviewDocument, template: ReviewTe
     ${field("PAN", document.seller.pan)}${field("VAT", document.seller.vat)}${field("Branch", document.seller.branch)}
     ${field("Fiscal year", document.seller.fiscalYear)}${field("Address", document.seller.address)}${field("Phone", document.seller.phone)}</section>
     <section class="block"><div><strong>Review no.:</strong> ${escape(document.seriesKey)} / ${escape(document.internalNumber)}</div>
-    <div><strong>Sale receipt:</strong> ${escape(document.receiptNumber)}</div><div><strong>Sale time:</strong> ${escape(document.issuedAt)}</div></section></div>
+    <div><strong>Sale receipt:</strong> ${escape(document.receiptNumber)}</div><div><strong>${document.offlineCapturedAt ? "Server review capture" : "Sale time"}:</strong> ${escape(document.issuedAt)}</div>
+    ${document.offlineCapturedAt ? `<div><strong>Original offline capture:</strong> ${escape(document.offlineCapturedAt)}</div>` : ""}</section></div>
     <section class="block"><strong>Buyer</strong>${field("Name", document.buyer.name)}${field("Phone", document.buyer.phone)}
     ${field("PAN", document.buyer.pan)}${field("VAT", document.buyer.vat)}</section>
     <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Discount</th><th class="num">Amount</th></tr></thead>
