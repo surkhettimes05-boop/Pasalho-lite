@@ -21,6 +21,7 @@ const target = new pg.Client({ connectionString: targetUrl.toString() });
 const migrationDirectory = 'prisma/migrations';
 const stage3aMigration = '20261216010000_fiscal_review_foundation';
 const newMigration = '20261217010000_fiscal_tax_review';
+const stage3cMigration = '20261218010000_fiscal_review_documents';
 const historyTables = [
   'Sale', 'SaleItem', 'Payment', 'InventoryMovement', 'StockBalance',
   'LoyaltyTransaction', 'CustomerOrder', 'Return', 'DailyClose',
@@ -28,6 +29,7 @@ const historyTables = [
   'FiscalSeries', 'FiscalInvoice', 'FiscalInvoiceItem',
 ];
 const addedColumns = {
+  Customer: ['reviewPan', 'reviewVat'],
   Product: ['taxClassification', 'taxClassificationEvidence'],
   Supplier: ['taxRegistrationNumber'],
   PurchaseReceipt: ['inputVatEligibility', 'supplierTaxInvoiceDate', 'supplierTaxInvoiceNumber', 'supplierTaxRegistrationSnapshot'],
@@ -119,7 +121,15 @@ try {
   if (classification.taxClassification !== 'UNCLASSIFIED' || legacyInvoice.taxBase !== null || legacyInvoice.taxAmount !== null) {
     throw new Error('Historical product or review invoice was silently classified or taxed.');
   }
-  console.log(`Historical fiscal upgrades preserved ${historyTables.length} tables, left the SKU UNCLASSIFIED, and did not backfill tax.`);
+  const beforeStage3c = await snapshot(target, historyTables);
+  await target.query(await readFile(join(migrationDirectory, stage3cMigration, 'migration.sql'), 'utf8'));
+  const afterStage3c = await snapshot(target, historyTables);
+  if (JSON.stringify(afterStage3c) !== JSON.stringify(beforeStage3c)) {
+    throw new Error('Stage 3C migration changed historical business or review rows.');
+  }
+  const { rows: [documentCount] } = await target.query('SELECT count(*)::int AS count FROM "FiscalReviewDocument"');
+  if (documentCount.count !== 0) throw new Error('Stage 3C migration backfilled a historical review document.');
+  console.log(`Historical fiscal upgrades preserved ${historyTables.length} tables through Stage 3C, left the SKU UNCLASSIFIED, and did not backfill tax or documents.`);
 } finally {
   if (created) {
     await target.end().catch(() => {});

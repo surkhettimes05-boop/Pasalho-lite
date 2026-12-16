@@ -65,16 +65,28 @@ try {
              has_table_privilege(current_user, '"_prisma_migrations"', 'INSERT') AS migration_insert,
              has_table_privilege(current_user, '"TaxRateVersion"', 'UPDATE') AS rate_update,
              has_table_privilege(current_user, '"FiscalTaxReturnAdjustment"', 'DELETE') AS adjustment_delete,
+             has_table_privilege(current_user, '"FiscalReviewDocument"', 'INSERT') AS document_insert,
+             has_table_privilege(current_user, '"FiscalReviewDocument"', 'UPDATE') AS document_update,
+             has_table_privilege(current_user, '"FiscalReviewProfile"', 'INSERT') AS profile_insert,
+             has_table_privilege(current_user, '"FiscalReviewProfile"', 'DELETE') AS profile_delete,
+             has_table_privilege(current_user, '"FiscalReviewPrintEvent"', 'INSERT') AS print_insert,
+             has_table_privilege(current_user, '"FiscalReviewPrintEvent"', 'UPDATE') AS print_update,
+             has_table_privilege(current_user, '"FiscalReviewNote"', 'INSERT') AS note_insert,
+             has_table_privilege(current_user, '"FiscalReviewNote"', 'DELETE') AS note_delete,
              has_schema_privilege(current_user, 'public', 'CREATE') AS schema_create
     `);
     if (!permissions.invoice_insert || permissions.invoice_update || permissions.item_delete ||
         permissions.series_update || permissions.rate_update || permissions.adjustment_delete ||
+        !permissions.document_insert || permissions.document_update || !permissions.profile_insert ||
+        permissions.profile_delete || !permissions.print_insert || permissions.print_update ||
+        !permissions.note_insert || permissions.note_delete ||
         permissions.migration_insert || permissions.schema_create) {
       throw new Error('Fiscal runtime role permissions do not match the restricted grant plan.');
     }
     for (const [sql, state] of [
       ['UPDATE "FiscalSeries" SET "lastNumber" = 99', '42501'],
       ['DELETE FROM "FiscalInvoice"', '42501'],
+      ['UPDATE "FiscalReviewDocument" SET "sha256" = repeat(\'a\', 64)', '42501'],
       ['CREATE TABLE fiscal_runtime_forbidden(id int)', '42501'],
     ]) {
       try {

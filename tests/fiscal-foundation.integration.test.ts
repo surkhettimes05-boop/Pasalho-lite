@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { InputVatEligibility, PaymentMethod, Prisma, ReturnSourceType, Role, TaxClassification } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import { captureFiscalReviewInvoice, fiscalReviewSeriesKey } from "@/modules/fiscal/fiscal-review.service";
+import { getReviewDocument, reviewHash, searchReviewDocuments } from "@/modules/fiscal/fiscal-document";
+import { renderReviewInvoice } from "@/modules/fiscal/fiscal-review-template";
+import { configureReviewProfile, createReviewDebitNote, handoffReviewPrint, recordReviewReprint } from "@/modules/fiscal/fiscal-review-operations";
 import { adjustInventory } from "@/modules/inventory/inventory.service";
 import { finalizeSale } from "@/modules/pos/pos.service";
 import { createProduct } from "@/modules/products/product.service";
@@ -45,7 +49,7 @@ beforeAll(async () => {
     evidence: "Synthetic fiscal foundation test rate",
   });
   await adjustInventory(owner, {
-    productId, locationId: storeId, direction: "IN", quantity: "12",
+    productId, locationId: storeId, direction: "IN", quantity: "30",
     reason: "Fiscal foundation disposable test stock", idempotencyKey: `fiscal-stock-${suffix}`,
   });
   if (process.env.MIGRATION_DATABASE_URL) {
@@ -126,6 +130,7 @@ describe("fiscal review foundation", () => {
   });
 
   it("rolls back sale, payment, stock and number when the series is unavailable", async () => {
+    const documentCount = await prisma.fiscalReviewDocument.count();
     const before = await prisma.stockBalance.findUniqueOrThrow({
       where: { productId_locationId: { productId, locationId: storeId } },
     });
@@ -138,6 +143,7 @@ describe("fiscal review foundation", () => {
       where: { productId_locationId: { productId, locationId: storeId } },
     })).onHand.toString()).toBe(before.onHand.toString());
     expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(1);
+    expect(await prisma.fiscalReviewDocument.count()).toBe(documentCount);
     process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
   });
 
@@ -160,6 +166,7 @@ describe("fiscal review foundation", () => {
       where: { saleId: { in: [a.sale.id, b.sale.id] } }, orderBy: { internalNumber: "asc" },
     });
     expect(invoices.map((invoice) => invoice.internalNumber)).toEqual([2, 3]);
+    expect(await prisma.fiscalReviewDocument.count({ where: { invoiceId: { in: invoices.map((invoice) => invoice.id) } } })).toBe(2);
     expect(invoices.map((invoice) => invoice.taxAmount?.toFixed(2))).toEqual(["11.11", "11.11"]);
     expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(3);
   });
@@ -241,6 +248,12 @@ describe("fiscal review foundation", () => {
     const secondAdjustment = await prisma.fiscalTaxReturnAdjustment.findUniqueOrThrow({ where: { returnItemId: second.items[0].id } });
     expect(secondAdjustment.taxAmountAdjustment.toFixed(2)).toBe("22.22");
     expect(await prisma.fiscalTaxReturnAdjustment.count({ where: { fiscalInvoiceItemId: firstAdjustment.fiscalInvoiceItemId } })).toBe(2);
+    const creditNotes = await prisma.fiscalReviewNote.findMany({ where: { invoiceId: (await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } })).id }, orderBy: { createdAt: "asc" } });
+    expect(creditNotes.map((note) => [note.kind, note.grossAmount.toFixed(2), note.taxAmount.toFixed(2)]))
+      .toEqual([["CREDIT", "100.00", "11.11"], ["CREDIT", "200.00", "22.22"]]);
+    expect(creditNotes.every((note) => reviewHash(note.snapshot) === note.sha256)).toBe(true);
+    expect((await getReviewDocument(cashier, creditNotes[0].invoiceId)).document.total).toBe("300.00");
+    await expect(prisma.fiscalReviewNote.delete({ where: { id: creditNotes[0].id } })).rejects.toThrow();
     await expect(prisma.fiscalTaxReturnAdjustment.delete({ where: { id: secondAdjustment.id } })).rejects.toThrow();
   });
 
@@ -286,5 +299,85 @@ describe("fiscal review foundation", () => {
     expect([invoice.items[0].taxRatePercent?.toFixed(4), invoice.taxAmount?.toFixed(2)]).toEqual(["7.5000", "6.98"]);
     expect((await prisma.fiscalInvoiceItem.findUniqueOrThrow({ where: { id: old.id } })).taxRatePercent?.toFixed(4)).toBe("12.5000");
     await expect(prisma.taxRateVersion.update({ where: { id: next.id }, data: { ratePercent: "1.0000" } })).rejects.toThrow();
+  });
+
+  it("captures configurable identities and renders all sizes from one immutable document", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    await configureReviewProfile(owner, { storeLocationId: storeId, sellerName: "PASALHO SYNTHETIC",
+      sellerPan: "TEST-PAN", sellerVat: "TEST-VAT", branchLabel: "Test branch", fiscalYearLabel: "Synthetic year" });
+    const sold = await finalizeSale(cashier, input("document"));
+    const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id }, include: { document: true } });
+    const { document, hash } = await getReviewDocument(cashier, invoice.id);
+    expect(invoice.document?.sha256).toBe(hash);
+    expect([document.internalNumber, document.total, document.taxAmount, document.seller.pan, document.payments[0].amount])
+      .toEqual([String(invoice.internalNumber), "100.00", invoice.taxAmount!.toFixed(2), "TEST-PAN", "100.00"]);
+    expect(document.taxableBase).toBe(invoice.taxBase!.toFixed(2));
+    for (const size of ["58mm", "80mm", "a4"] as const) {
+      const html = renderReviewInvoice(document, size);
+      expect(html).toContain("NOT A TAX INVOICE");
+      expect(html).toContain("PASALHO SYNTHETIC");
+      expect(html).toContain(`size:${size === "a4" ? "210mm" : size}`);
+    }
+    const escaped = renderReviewInvoice({ ...document, seller: { ...document.seller, name: "<script>alert(1)</script>" } }, "a4");
+    expect(escaped).toContain("&lt;script&gt;");
+    expect(escaped).not.toContain("<script>");
+    await configureReviewProfile(owner, { storeLocationId: storeId, sellerName: "CHANGED SELLER" });
+    await prisma.product.update({ where: { id: productId }, data: { name: "Changed product" } });
+    expect((await getReviewDocument(cashier, invoice.id)).document.seller.name).toBe("PASALHO SYNTHETIC");
+    expect((await getReviewDocument(cashier, invoice.id)).document.lines[0].description).toBe("Fiscal review test product");
+    expect((await searchReviewDocuments(cashier, sold.sale.receiptNumber)).map((row) => row.id)).toContain(invoice.id);
+    const restarted = spawnSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "scripts/fiscal-document-restart-probe.ts", invoice.id], { encoding: "utf8", env: process.env });
+    expect(restarted.status, restarted.stderr).toBe(0);
+    await expect(getReviewDocument({ ...cashier, role: Role.WAREHOUSE_STAFF }, invoice.id)).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+    await expect(prisma.fiscalReviewDocument.update({ where: { invoiceId: invoice.id }, data: { sha256: "a".repeat(64) } })).rejects.toThrow();
+  });
+
+  it("records reprints and print failure recovery without allocating numbers", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    const sold = await finalizeSale(cashier, input("printer"));
+    const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
+    const number = (await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber;
+    const event = await recordReviewReprint(cashier, invoice.id, "58mm");
+    expect(event.event).toBe("REQUESTED");
+    const failed = await handoffReviewPrint(cashier, { invoiceId: invoice.id, requestKey: `fail-${suffix}`, template: "80mm" }, async () => { throw new Error("synthetic printer failure"); });
+    expect(failed?.event).toBe("FAILED");
+    const recovered = await handoffReviewPrint(cashier, { invoiceId: invoice.id, requestKey: `retry-${suffix}`, template: "80mm" }, async () => {});
+    expect(recovered?.event).toBe("SUCCEEDED");
+    expect((await prisma.fiscalSeries.findUniqueOrThrow({ where: { seriesKey } })).lastNumber).toBe(number);
+    expect(await prisma.fiscalInvoice.count({ where: { saleId: sold.sale.id } })).toBe(1);
+    expect((await getReviewDocument(cashier, invoice.id)).document.internalNumber).toBe(String(invoice.internalNumber));
+  });
+
+  it("bounds debit notes, replays a request and blocks unauthorized creation", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    const sold = await finalizeSale(cashier, input("debit"));
+    const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
+    const command = { invoiceId: invoice.id, requestKey: `debit-${suffix}`, grossAmount: "10.00", taxBase: "10.00", taxAmount: "0.00", reason: "Synthetic review correction" };
+    const note = await createReviewDebitNote(owner, command);
+    expect((await createReviewDebitNote(owner, command)).id).toBe(note.id);
+    await expect(createReviewDebitNote(owner, { ...command, grossAmount: "11.00", taxBase: "11.00" })).rejects.toMatchObject({ code: "FISCAL_NOTE_IDEMPOTENCY_CONFLICT" });
+    await expect(createReviewDebitNote(cashier, { ...command, requestKey: "cashier" })).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
+    await expect(createReviewDebitNote(owner, { ...command, requestKey: `excess-${suffix}`, grossAmount: "1000.00", taxBase: "1000.00" })).rejects.toThrow();
+    expect(await prisma.fiscalReviewNote.count({ where: { invoiceId: invoice.id, kind: "DEBIT" } })).toBe(1);
+  });
+
+  it("serializes concurrent debit adjustments against the original invoice", async () => {
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    const sold = await finalizeSale(cashier, input("debit-race"));
+    const invoice = await prisma.fiscalInvoice.findUniqueOrThrow({ where: { saleId: sold.sale.id } });
+    const command = (key: string) => createReviewDebitNote(owner, { invoiceId: invoice.id, requestKey: key,
+      grossAmount: "60.00", taxBase: "60.00", taxAmount: "0.00", reason: "Synthetic debit race" });
+    const results = await Promise.allSettled([command(`race-a-${suffix}`), command(`race-b-${suffix}`)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(await prisma.fiscalReviewNote.count({ where: { invoiceId: invoice.id, kind: "DEBIT" } })).toBe(1);
+    const retry = { invoiceId: invoice.id, requestKey: `race-retry-${suffix}`, grossAmount: "10.00",
+      taxBase: "10.00", taxAmount: "0.00", reason: "Synthetic concurrent replay" };
+    const [a, b] = await Promise.all([createReviewDebitNote(owner, retry), createReviewDebitNote(owner, retry)]);
+    expect(a.id).toBe(b.id);
+    expect(await prisma.fiscalReviewNote.count({ where: { invoiceId: invoice.id, kind: "DEBIT" } })).toBe(2);
   });
 });

@@ -18,6 +18,7 @@ import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { recordCreatorReversal } from "@/modules/creator-commission/commission.service";
 import { captureFiscalTaxReturnAdjustments } from "@/modules/fiscal/fiscal-tax-return.service";
+import { captureReviewCreditForReturn } from "@/modules/fiscal/fiscal-review-operations";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
 import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
@@ -567,6 +568,7 @@ export async function processReturn(
 
           if (source.sourceType === ReturnSourceType.SALE) {
             await captureFiscalTaxReturnAdjustments(tx, source.id, record.items);
+            await captureReviewCreditForReturn(tx, record.id, actor.id);
           }
 
           if (source.customerId && !isRecovery && refundTotal.greaterThan(0)) {

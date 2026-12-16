@@ -1,6 +1,7 @@
 import { Prisma, TaxClassification } from "@/generated/prisma/client";
 import { BusinessError } from "@/lib/business-error";
 import { calculateTaxBasket } from "@/modules/tax/tax-engine";
+import { captureReviewDocument } from "@/modules/fiscal/fiscal-document";
 
 export function fiscalReviewSeriesKey(): string | null {
   const enabled = process.env.FISCAL_FOUNDATION_ENABLED ?? "false";
@@ -59,7 +60,7 @@ export async function captureFiscalReviewInvoice(
     throw new BusinessError("FISCAL_TAX_RECONCILIATION", "Review tax lines do not match the sale total.");
   }
 
-  return tx.fiscalInvoice.create({
+  const invoice = await tx.fiscalInvoice.create({
     data: {
       saleId: sale.id,
       seriesId: series.id,
@@ -91,4 +92,6 @@ export async function captureFiscalReviewInvoice(
       },
     },
   });
+  await captureReviewDocument(tx, invoice.id);
+  return invoice;
 }

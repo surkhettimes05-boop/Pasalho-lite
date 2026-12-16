@@ -417,6 +417,8 @@ model Customer {
   creatorCommissions CreatorCommissionEntry[]
   phoneDisplay     String
   name             String?
+  reviewPan        String?
+  reviewVat        String?
   notes            String?
   active           Boolean              @default(true)
   loyaltyAccount   LoyaltyAccount?
@@ -678,9 +680,72 @@ model FiscalInvoice {
   series              FiscalSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
   capturedBy          User @relation(fields: [capturedByUserId], references: [id], onDelete: Restrict)
   items               FiscalInvoiceItem[]
+  document            FiscalReviewDocument?
+  printEvents         FiscalReviewPrintEvent[]
+  notes               FiscalReviewNote[]
 
   @@unique([seriesId, internalNumber])
   @@index([capturedAt])
+}
+
+// Append-only review evidence. Document contents are captured in the sale transaction.
+model FiscalReviewProfile {
+  id                 String @id @default(uuid())
+  storeLocationId    String
+  version            Int
+  sellerName         String
+  sellerPan          String?
+  sellerVat          String?
+  branchLabel        String?
+  fiscalYearLabel    String?
+  address            String?
+  phone              String?
+  configuredByUserId String
+  createdAt          DateTime @default(now())
+
+  @@unique([storeLocationId, version])
+}
+
+model FiscalReviewDocument {
+  id          String @id @default(uuid())
+  invoiceId   String @unique
+  snapshot    Json @db.JsonB
+  sha256      String
+  createdAt   DateTime @default(now())
+  invoice     FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+}
+
+model FiscalReviewPrintEvent {
+  id             String @id @default(uuid())
+  invoiceId      String
+  requestKey     String
+  event          String
+  template       String
+  actorUserId    String
+  createdAt      DateTime @default(now())
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([requestKey, event])
+  @@index([invoiceId, createdAt])
+}
+
+model FiscalReviewNote {
+  id             String @id @default(uuid())
+  invoiceId      String
+  returnId       String? @unique
+  requestKey     String @unique
+  kind           String
+  grossAmount    Decimal @db.Decimal(14, 2)
+  taxBase        Decimal @db.Decimal(14, 2)
+  taxAmount      Decimal @db.Decimal(14, 2)
+  reason         String
+  snapshot       Json @db.JsonB
+  sha256         String
+  actorUserId    String
+  createdAt      DateTime @default(now())
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, createdAt])
 }
 
 model FiscalInvoiceItem {

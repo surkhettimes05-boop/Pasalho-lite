@@ -38,6 +38,7 @@ try {
   run(["--import", "tsx", "prisma/seed.ts"], environment);
   if (process.argv.includes("--restore")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
+    run(["node_modules/vitest/vitest.mjs", "run", "tests/fiscal-foundation.integration.test.ts", "-t", "captures configurable identities|records reprints|bounds debit notes"], environment);
     const pgEnvironment = { ...environment, PGPASSWORD: decodeURIComponent(source.password) };
     const connection = [
       "--host", source.hostname,

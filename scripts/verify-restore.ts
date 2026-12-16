@@ -32,6 +32,10 @@ const tables = [
   "FiscalInvoiceItem",
   "TaxRateVersion",
   "FiscalTaxReturnAdjustment",
+  "FiscalReviewProfile",
+  "FiscalReviewDocument",
+  "FiscalReviewPrintEvent",
+  "FiscalReviewNote",
   "Payment",
   "CustomerOrder",
   "InventoryReservation",
@@ -48,12 +52,17 @@ async function snapshot(connectionString: string) {
 
   try {
     const counts: Record<string, number> = {};
+    const digests: Record<string, string> = {};
 
     for (const table of tables) {
       const result = await client.query(
         `SELECT COUNT(*)::int AS count FROM "${table}"`,
       );
       counts[table] = Number(result.rows[0].count);
+      if (table.startsWith("Fiscal")) {
+        const digest = await client.query(`SELECT md5(coalesce(string_agg(to_jsonb(t)::text, '' ORDER BY t.id), '')) AS digest FROM "${table}" t`);
+        digests[table] = digest.rows[0].digest;
+      }
     }
 
     const integrity = await client.query(`
@@ -72,11 +81,14 @@ async function snapshot(connectionString: string) {
         ,COALESCE((SELECT SUM("taxAmount") FROM "FiscalInvoice"), 0)::text AS fiscal_tax_total
         ,COALESCE((SELECT SUM("taxAmount") FROM "FiscalInvoiceItem"), 0)::text AS fiscal_line_tax_total
         ,COALESCE((SELECT SUM("taxAmountAdjustment") FROM "FiscalTaxReturnAdjustment"), 0)::text AS fiscal_return_tax_total
+        ,(SELECT COUNT(*)::text FROM "FiscalReviewDocument") AS fiscal_document_count
+        ,(SELECT COUNT(*)::text FROM "FiscalReviewPrintEvent") AS fiscal_print_event_count
+        ,(SELECT COUNT(*)::text FROM "FiscalReviewNote") AS fiscal_note_count
         ,(SELECT COUNT(*)::text FROM "Product" WHERE "taxClassification" = 'UNCLASSIFIED') AS unclassified_products
         ,(SELECT COUNT(*)::text FROM "PurchaseReceiptItem" WHERE "inputVatEligibility" = 'ELIGIBLE') AS eligible_purchase_lines
     `);
 
-    return { counts, integrity: integrity.rows[0] };
+    return { counts, digests, integrity: integrity.rows[0] };
   } finally {
     await client.end();
   }
