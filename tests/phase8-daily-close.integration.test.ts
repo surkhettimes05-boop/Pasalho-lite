@@ -21,6 +21,7 @@ import {
   reopenDailyClose,
 } from "@/modules/daily-close/daily-close.service";
 import { createCustomer } from "@/modules/customers/customer.service";
+import { getFinancialReviewSignals, getUsersAndAudit } from "@/modules/users/user.service";
 
 const suffix = randomUUID().slice(0, 8);
 const digits = suffix.replace(/\D/g, "").padEnd(8, "4").slice(0, 8);
@@ -179,6 +180,12 @@ describe("Phase 8 canonical daily close", () => {
     expect(close.expectedCash.toFixed(2)).toBe("48000.00");
     expect(close.actualCash.toFixed(2)).toBe("47850.00");
     expect(close.variance.toFixed(2)).toBe("-150.00");
+    const signal = await prisma.auditLog.findFirstOrThrow({ where: { entityType: "DailyClose", entityId: close.id, action: "DAILY_CLOSE_COMPLETED" } });
+    expect(signal.reviewSignalCode).toBe("CASH_VARIANCE");
+    expect(signal.afterData).toMatchObject({ expectedCash: "48000.00", actualCash: "47850.00", variance: "-150.00" });
+    expect((await getFinancialReviewSignals(owner)).some((entry) => entry.id === signal.id)).toBe(true);
+    await expect(getFinancialReviewSignals(cashier)).rejects.toBeInstanceOf(AuthorizationError);
+    await expect(getUsersAndAudit(cashier)).rejects.toBeInstanceOf(AuthorizationError);
   });
 
   it("replays the same close without a duplicate and rejects a second active close", async () => {
@@ -256,6 +263,7 @@ describe("Phase 8 canonical daily close", () => {
       },
     });
     expect(audit.actorUserId).toBe(owner.id);
+    expect(audit.reviewSignalCode).toBe("DAILY_CLOSE_REOPENED");
   });
 
   it("allows activity after reopen and creates a new CLOSED snapshot without rewriting the original", async () => {

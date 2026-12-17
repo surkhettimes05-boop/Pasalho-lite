@@ -1,14 +1,17 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { InventoryMovementType, PaymentSourceType, Role } from "@/generated/prisma/client";
+import { InventoryMovementType, PaymentSourceType, Role, TaxClassification } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
 import { closeOperatingDay, getDailyClosePreview } from "@/modules/daily-close/daily-close.service";
 import { getNepalOperatingDateKey } from "@/lib/time";
-import { getProvisionCandidates, ingestOfflineSale, listOfflineReviews, provisionOfflineTerminal, renewOfflineSnapshot, resolveOfflineSubmission, revokeOfflineTerminal } from "@/modules/offline-pos/offline-pos.service";
+import { getOfflineReconciliationSummary, getProvisionCandidates, ingestOfflineSale, listOfflineReviews, provisionOfflineTerminal, renewOfflineSnapshot, resolveOfflineSubmission, revokeOfflineTerminal } from "@/modules/offline-pos/offline-pos.service";
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
 import { createSupplier } from "@/modules/receiving/supplier.service";
+import { configureProductTaxClassification } from "@/modules/tax/tax-config.service";
+import { getReviewDocument } from "@/modules/fiscal/fiscal-document";
 import { installModernPricingMock } from "./helpers/modern-pricing-mock";
 
 let owner: SessionUser;
@@ -30,7 +33,7 @@ beforeAll(async () => {
   const supplier = await createSupplier(owner, { name: `Offline Supplier ${suffix}`, phone: "", notes: "" });
   await postPurchaseReceipt(owner, { supplierId: supplier.id, supplierReference: `OFF-${suffix}`, notes: "", idempotencyKey: `offline-receipt-${suffix}`, items: [{ productId, quantity: "10", unitCost: "40.00" }] });
 });
-afterAll(() => restoreMock?.());
+afterAll(() => { delete process.env.FISCAL_FOUNDATION_ENABLED; delete process.env.FISCAL_REVIEW_SERIES_KEY; restoreMock?.(); });
 
 function device() {
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -41,7 +44,7 @@ function device() {
 function envelope(snapshot: Awaited<ReturnType<typeof provisionOfflineTerminal>>, privateKey: ReturnType<typeof device>["privateKey"], overrides: Record<string, unknown> = {}) {
   const transactionId = randomUUID();
   const product = snapshot.products.find((item) => item.productId === productId)!;
-  const payload = JSON.stringify({ version: 1, transactionId, snapshotId: snapshot.id, terminalId: snapshot.terminalId, storeId: snapshot.storeId, cashierId: snapshot.cashierId, createdAt: new Date().toISOString(), receiptNumber: `OFF-${transactionId.toUpperCase()}`, items: [{ productId, quantity: 1, priceCents: product.priceCents, lineTotalCents: product.priceCents }], subtotalCents: product.priceCents, discountCents: 0, taxPolicy: "REGULAR_PRICE_TAX_INCLUSIVE", payment: { method: "CASH", tenderedCents: product.priceCents }, ...overrides });
+  const payload = JSON.stringify({ version: 1, transactionId, snapshotId: snapshot.id, terminalId: snapshot.terminalId, storeId: snapshot.storeId, cashierId: snapshot.cashierId, createdAt: new Date().toISOString(), receiptNumber: `OFF-${transactionId.toUpperCase()}`, items: [{ productId, quantity: 1, priceCents: product.priceCents, lineTotalCents: product.priceCents, ...(product.reviewTax ? { reviewTax: product.reviewTax } : {}) }], subtotalCents: product.priceCents, discountCents: 0, taxPolicy: "REGULAR_PRICE_TAX_INCLUSIVE", payment: { method: "CASH", tenderedCents: product.priceCents }, ...overrides });
   const signature = sign("sha256", Buffer.from(payload), { key: privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
   return { payload, signature };
 }
@@ -60,6 +63,7 @@ describe("offline cash POS reconciliation", () => {
     await expect(provisionOfflineTerminal(owner, { terminalId: randomUUID(), cashierEmail: cashier.email, publicKey: otherKeys.publicKey, productIds: [productId], approvedPrices: [{ productId, priceCents: 1 }], taxInclusiveApproved: true })).rejects.toMatchObject({ code: "OFFLINE_PRICE_CHANGED" });
     const { snapshot, keys } = await provision();
     const signed = envelope(snapshot, keys.privateKey);
+    await expect(ingestOfflineSale({ ...cashier, id: randomUUID() }, signed)).rejects.toMatchObject({ code: "OFFLINE_SYNC_ACTOR_MISMATCH" });
     await expect(ingestOfflineSale(cashier, { ...signed, signature: Buffer.alloc(64).toString("base64") })).rejects.toMatchObject({ code: "OFFLINE_SIGNATURE_INVALID" });
     const item = JSON.parse(signed.payload);
     item.items[0].priceCents -= 100;
@@ -108,12 +112,17 @@ describe("offline cash POS reconciliation", () => {
     await expect(ingestOfflineSale(cashier, { payload: altered, signature: sign("sha256", Buffer.from(altered), { key: keys.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64") })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
   });
 
-  it("keeps an approved historical regular price after the catalog changes", async () => {
+  it("flags a changed price for review and preserves the original cash amount on owner posting", async () => {
     const { snapshot, keys } = await provision();
     await prisma.product.update({ where: { id: productId }, data: { sellingPrice: "120.00" } });
-    const result = await ingestOfflineSale(cashier, envelope(snapshot, keys.privateKey));
-    expect(result.status).toBe("SYNCED");
-    expect((await prisma.sale.findUniqueOrThrow({ where: { id: result.saleId! } })).total.toFixed(2)).toBe("100.00");
+    const request = envelope(snapshot, keys.privateKey);
+    const result = await ingestOfflineSale(cashier, request);
+    expect(result.status).toBe("REQUIRES_REVIEW");
+    expect(result.reason).toBe("PRICE_CHANGED");
+    expect(await prisma.sale.findUnique({ where: { id: result.transactionId } })).toBeNull();
+    const review = (await listOfflineReviews(owner)).find((row) => row.transactionId === result.transactionId)!;
+    await resolveOfflineSubmission(owner, { transactionId: result.transactionId, payloadHash: review.payloadHash, cashAmountCents: 10000, action: "POST_SALE", evidence: "Owner verified original cash and signed historical price evidence." });
+    expect((await prisma.sale.findUniqueOrThrow({ where: { id: result.transactionId } })).total.toFixed(2)).toBe("100.00");
   });
 
   it("requires review after expiry or device revocation", async () => {
@@ -144,6 +153,52 @@ describe("offline cash POS reconciliation", () => {
     }
   });
 
+  it("reviews stale tax evidence and captures one fiscal review invoice and outbox on accepted reconciliation", async () => {
+    const stale = await provision();
+    await configureProductTaxClassification(owner, productId, TaxClassification.EXEMPT, "Synthetic Stage 3G classification for review-only testing");
+    const seriesKey = `offline-${suffix}`;
+    if (process.env.MIGRATION_DATABASE_URL) {
+      const migration = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+      await migration.connect();
+      try { await migration.query('INSERT INTO "FiscalSeries"("id", "seriesKey", "storeLocationId") VALUES ($1, $2, $3)', [randomUUID(), seriesKey, storeId]); }
+      finally { await migration.end(); }
+    } else await prisma.fiscalSeries.create({ data: { seriesKey, storeLocationId: storeId } });
+    process.env.FISCAL_FOUNDATION_ENABLED = "true";
+    process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+    try {
+      const staleResult = await ingestOfflineSale(cashier, envelope(stale.snapshot, stale.keys.privateKey));
+      expect(staleResult.status).toBe("REQUIRES_REVIEW");
+      expect(staleResult.reason).toBe("TAX_CONFIGURATION_CHANGED_OR_UNVERIFIED");
+      expect(await prisma.sale.findUnique({ where: { id: staleResult.transactionId } })).toBeNull();
+      const fresh = await provision();
+      const request = envelope(fresh.snapshot, fresh.keys.privateKey);
+      const requestId = JSON.parse(request.payload).transactionId as string;
+      process.env.FISCAL_REVIEW_SERIES_KEY = `missing-${suffix}`;
+      await expect(ingestOfflineSale(cashier, request)).rejects.toMatchObject({ code: "FISCAL_REVIEW_SERIES_MISSING" });
+      expect(await prisma.sale.findUnique({ where: { id: requestId } })).toBeNull();
+      expect(await prisma.offlineSubmission.findUnique({ where: { transactionId: requestId } })).toBeNull();
+      process.env.FISCAL_REVIEW_SERIES_KEY = seriesKey;
+      const other = await provision();
+      const secondRequest = envelope(other.snapshot, other.keys.privateKey);
+      const accepted = await Promise.all([ingestOfflineSale(cashier, request), ingestOfflineSale(cashier, secondRequest)]);
+      expect(accepted.map((row) => row.status)).toEqual(["SYNCED", "SYNCED"]);
+      expect(await ingestOfflineSale(cashier, request)).toEqual(accepted[0]);
+      const invoices = await prisma.fiscalInvoice.findMany({ where: { saleId: { in: accepted.map((row) => row.transactionId) } }, include: { items: true, cbmsOutbox: true } });
+      expect(invoices).toHaveLength(2);
+      expect(new Set(invoices.map((invoice) => invoice.internalNumber)).size).toBe(2);
+      for (const invoice of invoices) {
+        expect(invoice.items).toHaveLength(1);
+        expect(invoice.items[0].taxClassification).toBe(TaxClassification.EXEMPT);
+        expect(invoice.cbmsOutbox).not.toBeNull();
+        const review = (await getReviewDocument(cashier, invoice.id)).document;
+        expect(review.offlineCapturedAt).toBe(invoice.saleFinalizedAt.toISOString());
+        expect(review.issuedAt).toBe(invoice.capturedAt.toISOString());
+        expect(await prisma.payment.count({ where: { sourceId: invoice.saleId } })).toBe(1);
+        expect(await prisma.inventoryMovement.count({ where: { referenceType: "SALE", referenceId: invoice.saleId } })).toBe(1);
+      }
+    } finally { delete process.env.FISCAL_FOUNDATION_ENABLED; delete process.env.FISCAL_REVIEW_SERIES_KEY; }
+  });
+
   it("shows a conflict when another terminal consumes the last stock", async () => {
     const first = await provision();
     const second = await provision();
@@ -152,7 +207,7 @@ describe("offline cash POS reconciliation", () => {
     // One terminal sells the remaining units; the second has the same older snapshot.
     const firstProduct = first.snapshot.products.find((item) => item.productId === productId)!;
     const id = randomUUID();
-    const payload = JSON.stringify({ version: 1, transactionId: id, snapshotId: first.snapshot.id, terminalId: first.snapshot.terminalId, storeId, cashierId: cashier.id, createdAt: new Date().toISOString(), receiptNumber: `OFF-${id.toUpperCase()}`, items: [{ productId, quantity: available, priceCents: firstProduct.priceCents, lineTotalCents: available * firstProduct.priceCents }], subtotalCents: available * firstProduct.priceCents, discountCents: 0, taxPolicy: "REGULAR_PRICE_TAX_INCLUSIVE", payment: { method: "CASH", tenderedCents: available * firstProduct.priceCents } });
+    const payload = JSON.stringify({ version: 1, transactionId: id, snapshotId: first.snapshot.id, terminalId: first.snapshot.terminalId, storeId, cashierId: cashier.id, createdAt: new Date().toISOString(), receiptNumber: `OFF-${id.toUpperCase()}`, items: [{ productId, quantity: available, priceCents: firstProduct.priceCents, lineTotalCents: available * firstProduct.priceCents, ...(firstProduct.reviewTax ? { reviewTax: firstProduct.reviewTax } : {}) }], subtotalCents: available * firstProduct.priceCents, discountCents: 0, taxPolicy: "REGULAR_PRICE_TAX_INCLUSIVE", payment: { method: "CASH", tenderedCents: available * firstProduct.priceCents } });
     const signature = sign("sha256", Buffer.from(payload), { key: first.keys.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64");
     expect((await ingestOfflineSale(cashier, { payload, signature })).status).toBe("SYNCED");
     const laterRequest = envelope(second.snapshot, second.keys.privateKey);
@@ -160,6 +215,8 @@ describe("offline cash POS reconciliation", () => {
     const later = await ingestOfflineSale(cashier, laterRequest);
     expect(later.status).toBe("CONFLICT");
     expect(later.reason).toBe("INSUFFICIENT_STOCK");
+    expect((await getOfflineReconciliationSummary(owner)).stockConflicts).toBeGreaterThanOrEqual(1);
+    await expect(getOfflineReconciliationSummary(cashier)).rejects.toMatchObject({ code: "UNAUTHORIZED_ACTION" });
     expect(await prisma.sale.findUnique({ where: { id: later.transactionId } })).toBeNull();
     expect(await prisma.offlineSubmission.findUnique({ where: { transactionId: later.transactionId } })).not.toBeNull();
     const review = (await listOfflineReviews(owner)).find((row) => row.transactionId === later.transactionId)!;

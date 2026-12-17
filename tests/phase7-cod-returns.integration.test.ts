@@ -342,5 +342,6 @@ describe("Phase 7 COD returns and failed-delivery recovery", () => {
       },
     });
     expect(audit.metadata).toMatchObject({ refundWithoutGoods: true });
+    expect(audit.reviewSignalCode).toBe("REFUND_WITHOUT_GOODS");
   });
 });

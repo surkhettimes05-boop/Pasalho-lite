@@ -42,6 +42,9 @@ export function installModernPricingMock() {
     const url = new URL(
       input instanceof Request ? input.url : input.toString(),
     );
+    if (url.hostname === "127.0.0.1" && url.pathname === "/mock/cbms") {
+      return originalFetch(input, init);
+    }
     const headers = new Headers(init?.headers);
     if (
       headers.get("authorization") !==

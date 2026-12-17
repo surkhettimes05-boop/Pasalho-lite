@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
+import { InputVatEligibility } from "@/generated/prisma/client";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import { BusinessError } from "@/lib/business-error";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
@@ -32,6 +33,7 @@ export async function createSupplierAction(formData: FormData) {
       name: value(formData, "name"),
       phone: value(formData, "phone"),
       notes: value(formData, "notes"),
+      taxRegistrationNumber: value(formData, "taxRegistrationNumber"),
     });
   } catch (error) {
     redirect(
@@ -55,6 +57,7 @@ export async function postReceiptAction(formData: FormData) {
     productId: value(formData, `productId_${index}`),
     quantity: value(formData, `quantity_${index}`),
     unitCost: value(formData, `unitCost_${index}`),
+    inputVatEligibility: (value(formData, `inputVatEligibility_${index}`) || "UNREVIEWED") as InputVatEligibility,
   }));
 
   let receiptId: string;
@@ -63,6 +66,8 @@ export async function postReceiptAction(formData: FormData) {
     const receipt = await postPurchaseReceipt(user, {
       supplierId: value(formData, "supplierId"),
       supplierReference: value(formData, "supplierReference"),
+      supplierTaxInvoiceNumber: value(formData, "supplierTaxInvoiceNumber"),
+      supplierTaxInvoiceDate: value(formData, "supplierTaxInvoiceDate") || null,
       notes: value(formData, "notes"),
       idempotencyKey: value(formData, "idempotencyKey"),
       items,

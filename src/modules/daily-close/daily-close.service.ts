@@ -350,7 +350,9 @@ export async function closeOperatingDay(
               expectedCash: close.expectedCash.toFixed(2),
               actualCash: close.actualCash.toFixed(2),
               variance: close.variance.toFixed(2),
+              reason: parsed.notes,
             },
+            reviewSignalCode: variance.isZero() ? null : "CASH_VARIANCE",
           },
         });
 
@@ -445,6 +447,7 @@ export async function reopenDailyClose(
             reopenedAt: now.toISOString(),
             reason: parsed.reason,
           },
+          reviewSignalCode: "DAILY_CLOSE_REOPENED",
         },
       });
 

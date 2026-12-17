@@ -365,7 +365,7 @@ describe("Phase 4 POS", () => {
 
   it("shows verified founding membership and excludes suspended pricing", async () => {
     const founding = await createCustomer(cashier, {
-      phone: `98${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
+      phone: `97${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
       name: "Founding Pricing Member",
       notes: "",
     });

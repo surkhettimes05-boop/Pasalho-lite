@@ -118,6 +118,9 @@ export async function recordCashMovement(
 ) {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = cashMovementInputSchema.parse(input);
+  if (parsed.type === CashMovementType.CASH_PAYOUT || parsed.type === CashMovementType.OTHER_APPROVED) {
+    assertRole(actor.role, [Role.OWNER_ADMIN]);
+  }
   assertNotFutureOperatingDate(parsed.operatingDate);
 
   const operatingDate = parseOperatingDate(parsed.operatingDate);
@@ -185,6 +188,9 @@ export async function recordCashMovement(
               category: movement.category,
               reason: movement.reason,
             },
+            reviewSignalCode: movement.type === CashMovementType.CASH_PAYOUT ||
+              (movement.type === CashMovementType.OTHER_APPROVED && movement.effect === CashMovementEffect.OUT)
+              ? "CASH_MANUAL_OUTFLOW" : null,
           },
         });
 

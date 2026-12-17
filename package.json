@@ -25,10 +25,11 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "postinstall": "prisma generate",
-    "db:backup": "bash scripts/db-backup.sh",
-    "db:restore": "bash scripts/db-restore.sh",
+    "db:backup": "tsx scripts/db-recovery.ts backup",
+    "db:restore": "tsx scripts/db-recovery.ts restore",
     "db:verify-restore": "tsx scripts/verify-restore.ts",
     "release:e2e": "node scripts/test-isolated.mjs --canonical",
+    "audit:stage4a:day": "node scripts/test-isolated.mjs --stage4a",
     "admin:bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
     "admin:reset-production-owner": "tsx scripts/reset-production-owner-password.ts"
   },
@@ -61,9 +62,17 @@
     "vitest": "5.0.3"
   },
   "overrides": {
+    "semver": "6.3.2",
+    "cross-spawn": "7.1.2",
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10",
+      "semver": "7.8.6"
+    },
     "deepmerge-ts": "8.0.0",
     "effect": "3.22.1",
-    "mysql2": "3.23.1"
+    "mysql2": "3.23.1",
+    "sharp": { "semver": "7.8.6" },
+    "is-bun-module": { "semver": "7.8.6" }
   },
   "packageManager": "npm@10.9.2"
 }

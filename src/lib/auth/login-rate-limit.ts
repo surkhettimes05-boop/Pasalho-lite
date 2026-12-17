@@ -16,7 +16,10 @@ const attempts =
 globalForLimiter.pasalhoLoginAttempts = attempts;
 
 export function getLoginRateLimitKey(email: string, ip: string | null) {
-  return `${ip ?? "unknown"}:${email.trim().toLowerCase()}`;
+  // Forwarded IP headers are not an authority for throttling: deployments may
+  // accept them from clients, allowing a caller to rotate buckets at will.
+  void ip;
+  return email.trim().toLowerCase();
 }
 
 export function checkLoginRateLimit(key: string, now = Date.now()) {

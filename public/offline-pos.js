@@ -197,7 +197,7 @@
     const ageHours = Math.max(0, (Date.now() - Date.parse(snapshot.issuedAt)) / 3_600_000).toFixed(1);
     $("snapshot-age").textContent = `Snapshot age ${ageHours} h · issued ${date(snapshot.issuedAt)} · expires ${date(snapshot.expiresAt)}`;
     $("last-sync").textContent = config.lastSync ? date(config.lastSync) : "Never";
-    $("connection").textContent = attention ? "ATTENTION REQUIRED" : syncing ? "SYNCING" : backendOnline && pending === 0 ? "ONLINE" : "OFFLINE";
+    $("connection").textContent = attention ? "ATTENTION REQUIRED" : syncing ? "SYNCING" : backendOnline ? "BACKEND REACHABLE" : "BACKEND UNREACHABLE";
     if (Date.now() > Date.parse(snapshot.expiresAt)) error("sale-error", "Offline authorization expired. Further local sales are disabled.");
   }
   function render() { if (!snapshot) return; renderCatalog(); renderCart(); renderHistory(); renderStatus(); }
@@ -212,10 +212,12 @@
       if (halted) throw new Error("Storage state is uncertain. Stop billing and contact the owner.");
       await requirePersistence();
       if (Date.now() > Date.parse(snapshot.expiresAt) || Date.now() < Date.parse(snapshot.issuedAt) - 5 * 60_000) throw new Error("Offline authorization expired or device clock changed.");
+      const latestLocal = Math.max(0, ...sales.map((entry) => Date.parse(entry.payload.createdAt)));
+      if (Date.now() < latestLocal - 5 * 60_000) throw new Error("Device clock moved backward. Stop billing and contact the owner.");
       const items = [...cart].map(([productId, quantity]) => {
         const product = snapshot.products.find((candidate) => candidate.productId === productId);
         if (!product || quantity > projected(productId) || quantity <= 0) throw new Error("Local stock is insufficient.");
-        return { productId, quantity, priceCents: product.priceCents, lineTotalCents: product.priceCents * quantity };
+        return { productId, quantity, priceCents: product.priceCents, lineTotalCents: product.priceCents * quantity, ...(product.reviewTax ? { reviewTax: product.reviewTax } : {}) };
       });
       const subtotalCents = items.reduce((sum, item) => sum + item.lineTotalCents, 0);
       if (!items.length || !subtotalCents || subtotalCents > snapshot.maxTotalCents) throw new Error("Sale is empty or exceeds the approved NPR 50,000 limit.");
@@ -246,7 +248,7 @@
   }
   function printReceipt(payload, state) {
     const paper = $("receipt"); paper.replaceChildren();
-    paper.append(node("h2", "PASALHO · Sales receipt"), node("p", snapshot.storeName), node("p", payload.receiptNumber), node("p", `Transaction ${payload.transactionId}`), node("p", date(payload.createdAt)), node("p", `Cashier ${snapshot.cashierName}`));
+    paper.append(node("h2", "PASALHO · Sales receipt"), node("h2", "NOT A TAX INVOICE"), node("p", snapshot.storeName), node("p", payload.receiptNumber), node("p", `Captured locally: ${date(payload.createdAt)}`), node("p", `Cashier ${snapshot.cashierName}`));
     for (const item of payload.items) {
       const product = snapshot.products.find((candidate) => candidate.productId === item.productId);
       const line = node("div", undefined, "row"); line.append(node("span", `${product?.name || item.productId} · ${item.quantity} × ${money(item.priceCents)}`), node("strong", money(item.lineTotalCents))); paper.append(line);

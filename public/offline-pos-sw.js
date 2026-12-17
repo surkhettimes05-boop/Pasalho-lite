@@ -1,4 +1,4 @@
-const CACHE = "pasalho-offline-pos-v2";
+const CACHE = "pasalho-offline-pos-v3";
 const SHELL = ["/offline-pos.html", "/offline-pos.js"];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

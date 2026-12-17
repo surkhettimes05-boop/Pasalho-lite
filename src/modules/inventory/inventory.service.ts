@@ -146,6 +146,7 @@ export async function adjustInventory(
             reason: parsed.reason,
             referenceId,
           },
+          reviewSignalCode: "MANUAL_STOCK_ADJUSTMENT",
         },
       });
 

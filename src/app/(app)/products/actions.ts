@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
 import { BusinessError } from "@/lib/business-error";
+import { TaxClassification } from "@/generated/prisma/client";
+import { configureProductTaxClassification } from "@/modules/tax/tax-config.service";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import {
   createProduct,
@@ -79,6 +81,22 @@ export async function updateProductAction(formData: FormData) {
   revalidatePath(`/products/${productId}`);
   revalidatePath("/inventory");
   redirect("/products?success=updated");
+}
+
+export async function configureProductTaxAction(formData: FormData) {
+  const user = await requireCurrentUser();
+  const productId = value(formData, "productId");
+  const classification = value(formData, "taxClassification");
+  if (!Object.values(TaxClassification).includes(classification as TaxClassification)) {
+    redirect(`/products/${encodeURIComponent(productId)}?error=INVALID_TAX_CLASSIFICATION`);
+  }
+  try {
+    await configureProductTaxClassification(user, productId, classification as TaxClassification, value(formData, "evidence"));
+  } catch (error) {
+    redirect(`/products/${encodeURIComponent(productId)}?error=${encodeURIComponent(errorCode(error))}`);
+  }
+  revalidatePath(`/products/${productId}`);
+  redirect(`/products/${encodeURIComponent(productId)}?success=tax-classified`);
 }
 
 export async function setProductActiveAction(formData: FormData) {

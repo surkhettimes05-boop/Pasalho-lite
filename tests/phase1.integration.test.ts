@@ -174,6 +174,9 @@ describe("Phase 1 products and inventory ledger", () => {
     });
 
     expect(audit).not.toBeNull();
+    expect(audit?.reviewSignalCode).toBe("MANUAL_STOCK_ADJUSTMENT");
+    expect(audit?.beforeData).toMatchObject({ onHand: "0" });
+    expect(audit?.afterData).toMatchObject({ onHand: "5" });
 
     const reconciliation = await reconcileInventoryBalance(
       productId,

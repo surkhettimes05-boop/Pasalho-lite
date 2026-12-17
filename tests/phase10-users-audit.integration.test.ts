@@ -61,6 +61,8 @@ describe("Phase 10 staff access and audit", () => {
       },
     });
     expect(audit.actorUserId).toBe(owner.id);
+    expect(JSON.stringify(audit)).not.toContain(password);
+    expect(JSON.stringify(audit)).not.toContain(user.email);
   });
 
   it("rejects duplicate staff email", async () => {
@@ -129,5 +131,6 @@ describe("Phase 10 staff access and audit", () => {
     await expect(
       prisma.auditLog.delete({ where: { id: audit.id } }),
     ).rejects.toThrow();
+    await expect(prisma.$executeRawUnsafe('TRUNCATE TABLE "AuditLog"')).rejects.toThrow();
   });
 });

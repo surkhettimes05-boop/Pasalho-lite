@@ -55,12 +55,12 @@ Use the direct connection string from the Neon `production` branch, not a stagin
 
 ## 2. Release sequence
 
-1. Create a database backup.
-2. Restore that backup into a non-production restore/staging database.
-3. Run `npm run db:migrate:deploy` against the restored copy.
-4. Run application verification against the restored copy.
+1. Check `/api/ready`, available disk space, PostgreSQL connectivity, the migration role, and `_prisma_migrations` for unfinished entries. Freeze deployment if any check fails.
+2. Create an encrypted database backup with a protected key file. Copy both archive and manifest to access-controlled storage separate from the application host.
+3. Restore into a newly created, empty, isolated database; compare all 41 table digests and financial aggregates.
+4. Apply migrations to that restored copy with the migration role. Run application verification and compare ledgers again.
 5. Deploy application code.
-6. Run `npm run db:migrate:deploy` against production.
+6. Run `npm run db:migrate:deploy` against production using the migration role only after the tested backup is retained. Do not run migrations with the restricted runtime role.
 7. Check `/api/health`.
 8. Check `/api/ready`.
 9. Sign in with Owner/Admin.
@@ -78,13 +78,14 @@ Recommended baseline retention for the pilot:
 - retain a pre-release backup before every production migration
 - retain an additional manual backup before risky data corrections
 
-A logical backup can be created with:
+A logical backup can be created with a 32-byte random key file. Keep the key outside the repository and outside the backup directory; on Unix use mode 0600, on Windows restrict its ACL to the designated operator. Store an independent, recoverable copy of the key under the owner-controlled recovery procedure. Never put key bytes in an environment variable, log or command argument.
 
 ```bash
-DATABASE_URL="..." BACKUP_DIR="./backups" bash scripts/db-backup.sh
+BACKUP_KEY_FILE="/secure/pasalho.key" BACKUP_DIR="/secure/backups" \
+BACKUP_RETENTION_COUNT=14 DATABASE_URL="..." npm run db:backup
 ```
 
-Use a `pg_dump` client compatible with the PostgreSQL server version.
+The command holds a PostgreSQL exported read snapshot while `pg_dump` runs, encrypts the stream with AES-256-GCM, and writes a SHA-256 and keyed manifest. It writes no plaintext dump. The archive and manifest use an atomic temporary-file rename; incomplete `.part` files must be investigated and removed only after a successful replacement. Retention applies only to completed Pasalho archives in the configured directory. Use a `pg_dump` client compatible with the server version. Schedule this command with the existing host scheduler; record each exit status, archive age and free-space trend, and page the operator on a missed or failed backup. **This repository does not install a production schedule.** A 14-copy count is not a time-based recovery guarantee; set schedule and retention from an approved recovery objective.
 
 Backups contain sensitive business/customer data. Store them encrypted and access-controlled.
 
@@ -92,13 +93,16 @@ Backups contain sensitive business/customer data. Store them encrypted and acces
 
 Never treat a backup as proven until it restores.
 
-Create a separate empty database, then:
+Create a separate empty database with an explicit isolated name and non-production `APP_ENV`, then:
 
 ```bash
-RESTORE_DATABASE_URL="..." bash scripts/db-restore.sh ./backups/pasalho-YYYYMMDD.dump
+APP_ENV=staging BACKUP_KEY_FILE="/secure/pasalho.key" \
+RESTORE_DATABASE_URL="postgresql://.../pasalho_restore_drill" \
+RESTORE_ISOLATED_DATABASE_NAME="pasalho_restore_drill" \
+npm run db:restore -- /secure/backups/pasalho-....pbackup
 ```
 
-Verify:
+The restore refuses a nonempty database, an incorrect key, changed manifest, changed checksum or production `APP_ENV`. `pg_restore` uses a single transaction; the command then compares all 41 table counts, row digests and financial totals with the backup snapshot. The archive and `.json` manifest must be stored together. Test a wrong key and corrupted copy in the drill, never against production. Then verify:
 
 - application migrations deploy successfully
 - Owner/Admin, warehouse and store exist
@@ -109,7 +113,7 @@ Verify:
 - DailyClose history exists
 - application health/readiness passes
 
-CI performs a source-vs-restored data comparison on every Phase/main verification.
+CI performs an encrypted source-vs-restored comparison and a nonempty financial fixture recovery on every PR verification. The latter includes fiscal invoices/tax, append-only audit, CBMS mock outbox and offline records.
 
 Never restore a test into the live production database.
 
@@ -154,6 +158,7 @@ External uptime monitoring should check:
 - `GET /api/ready` for database + required V1 bootstrap data
 
 Alert on repeated 5xx responses or readiness failure.
+Also alert on missed backup schedules, nonzero backup/restore exit codes, archive age beyond the approved interval, low disk space, PostgreSQL connection exhaustion and migration failures. `/api/health` and `/api/ready` return 503 when their database checks fail; they do not repair state. Record the first failing check and time, then follow the incident rule.
 
 Application logs are JSON structured where Phase 10 emits security/business-operation logs. Preserve logs with access controls; never add passwords, auth tokens or secrets.
 
@@ -170,6 +175,7 @@ Database rollback:
 - prefer forward fixes when data integrity permits.
 
 Always retain the pre-release backup until the release is proven stable.
+If deployment stops between code and migration, keep POS writes stopped for affected workflows, return to the prior compatible application commit only if schema compatibility was verified, and otherwise forward-fix from the tested migration copy. If a migration is interrupted, inspect `_prisma_migrations` and database objects before `prisma migrate resolve`; never mark a failed migration applied without reconciling its actual statements. Preserve the encrypted pre-release archive, logs and operator decision. On database outage or storage exhaustion, stop fiscal review capture and financial writes, restore database capacity/connectivity, and reconcile sale, payment, stock, invoice and offline submission IDs before resuming. Restarting the app does not authorize replay of ambiguous payments or CBMS attempts.
 
 ## 9. Dependency security overrides
 

@@ -39,11 +39,13 @@ export function ReceiveStockForm({
   products,
   idempotencyKey,
   action,
+  canReviewInputVat,
 }: {
   suppliers: SupplierOption[];
   products: ProductOption[];
   idempotencyKey: string;
   action: (formData: FormData) => void | Promise<void>;
+  canReviewInputVat: boolean;
 }) {
   const [lines, setLines] = useState<ReceiptLine[]>([
     {
@@ -135,6 +137,14 @@ export function ReceiveStockForm({
             placeholder="Invoice / challan number (optional)"
           />
         </label>
+        <label>
+          Supplier tax invoice number (review only)
+          <input name="supplierTaxInvoiceNumber" maxLength={120} placeholder="Optional" />
+        </label>
+        <label>
+          Supplier tax invoice date
+          <input name="supplierTaxInvoiceDate" type="date" />
+        </label>
 
         <label className="span-2">
           Notes
@@ -213,6 +223,14 @@ export function ReceiveStockForm({
                   required
                 />
               </label>
+              {canReviewInputVat ? <label>
+                Input VAT eligibility (review only)
+                <select name={`inputVatEligibility_${index}`} defaultValue="UNREVIEWED">
+                  <option value="UNREVIEWED">Unreviewed</option>
+                  <option value="INELIGIBLE">Ineligible</option>
+                  <option value="ELIGIBLE">Eligible with invoice evidence</option>
+                </select>
+              </label> : <input type="hidden" name={`inputVatEligibility_${index}`} value="UNREVIEWED" />}
 
               <button
                 className="link-button danger-link"

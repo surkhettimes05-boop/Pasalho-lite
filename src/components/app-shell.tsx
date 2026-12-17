@@ -26,6 +26,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
         {store && <span className="nav-group-label">Finance</span>}
         {store && <SideNavLink href="/cash">Expenses / Cash</SideNavLink>}
         {store && <SideNavLink href="/daily-close">Daily Close</SideNavLink>}
+        {store && <SideNavLink href="/fiscal-review">Fiscal review</SideNavLink>}
         <span className="nav-group-label">Management</span>
         <SideNavLink href="/reports">Reports</SideNavLink>
         {owner && <SideNavLink href="/member-pricing">Membership / creator commission</SideNavLink>}

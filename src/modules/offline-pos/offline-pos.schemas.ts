@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+// Evidence metadata only. No VAT is calculated on the offline terminal.
+export const offlineReviewTaxSchema = z.object({
+  classification: z.enum(["TAXABLE", "EXEMPT", "ZERO_RATED", "UNCLASSIFIED"]),
+  rateVersionId: z.string().uuid().nullable(),
+  ratePercent: z.string().regex(/^\d{1,3}\.\d{4}$/).nullable(),
+}).strict();
+
 export const offlineProductSchema = z.object({
   productId: z.string().uuid(),
   sku: z.string().min(1),
@@ -8,6 +15,7 @@ export const offlineProductSchema = z.object({
   unit: z.string().min(1),
   priceCents: z.number().int().nonnegative().max(100_000_000),
   availableUnits: z.number().int().nonnegative(),
+  reviewTax: offlineReviewTaxSchema.optional(),
 }).strict();
 
 export const offlineSnapshotSchema = z.object({
@@ -39,6 +47,7 @@ export const offlineSaleSchema = z.object({
     quantity: z.number().int().positive().max(1000),
     priceCents: z.number().int().nonnegative(),
     lineTotalCents: z.number().int().nonnegative(),
+    reviewTax: offlineReviewTaxSchema.optional(),
   }).strict()).min(1).max(100),
   subtotalCents: z.number().int().positive(),
   discountCents: z.literal(0),

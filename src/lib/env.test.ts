@@ -70,4 +70,12 @@ describe("production environment validation", () => {
     expect(parsed.APP_ENV).toBe("production");
     expect(parsed.APP_URL).toBe("https://pasalho.example.com");
   });
+
+  it("fails closed on fiscal and CBMS flags in production", () => {
+    const safe = { ...base, APP_ENV: "production", APP_URL: "https://pasalho.example.com", AUTH_SECRET: "x".repeat(64) };
+    expect(() => parseEnv({ ...safe, FISCAL_FOUNDATION_ENABLED: "true" })).toThrow(/disabled/);
+    expect(() => parseEnv({ ...safe, CBMS_SIMULATION_ENABLED: "true" })).toThrow(/disabled/);
+    expect(() => parseEnv({ ...safe, FISCAL_FOUNDATION_ENABLED: "yes" })).toThrow();
+    expect(() => parseEnv({ ...safe, FISCAL_FOUNDATION_ENABLED: "false", CBMS_SIMULATION_ENABLED: "false" })).not.toThrow();
+  });
 });

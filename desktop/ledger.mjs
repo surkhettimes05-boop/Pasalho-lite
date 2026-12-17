@@ -35,6 +35,7 @@ function validateSnapshot(snapshot) {
   const ids = new Set();
   for (const p of snapshot.products) {
     if (!uuid(p.productId) || !p.sku || !p.name || !positiveInt(p.priceCents) || !Number.isSafeInteger(p.availableUnits) || p.availableUnits < 0 || ids.has(p.productId)) throw new Error('Invalid approved product.');
+    if (p.reviewTax && (!['TAXABLE','EXEMPT','ZERO_RATED','UNCLASSIFIED'].includes(p.reviewTax.classification) || (p.reviewTax.rateVersionId !== null && !uuid(p.reviewTax.rateVersionId)) || (p.reviewTax.ratePercent !== null && !/^\d{1,3}\.\d{4}$/.test(p.reviewTax.ratePercent)))) throw new Error('Invalid review tax evidence.');
     ids.add(p.productId);
   }
 }
@@ -143,7 +144,26 @@ export class DesktopLedger {
   }
 
   history() {
-    return this.db.prepare('SELECT s.id, s.payload, o.state, o.reason FROM sale s JOIN outbox o ON o.sale_id=s.id ORDER BY s.created_at DESC').all().map((r) => ({ id: r.id, payload: JSON.parse(r.payload), state: r.state, reason: r.reason }));
+    return this.db.prepare('SELECT s.id, s.payload, s.signature, o.state, o.reason FROM sale s JOIN outbox o ON o.sale_id=s.id ORDER BY s.created_at DESC').all().map((r) => {
+      if (this.privateKey) this.verifyLocalSale(r);
+      return { id: r.id, payload: JSON.parse(r.payload), state: r.state, reason: r.reason };
+    });
+  }
+
+  verifyLocalSale(row) {
+    if (!this.privateKey || !verify('sha256', Buffer.from(row.payload), { key: createPublicKey(this.privateKey), dsaEncoding: 'ieee-p1363' }, Buffer.from(row.signature, 'base64'))) throw new Error('Local sale signature invalid. Stop synchronization and investigate the ledger.');
+    const payload = JSON.parse(row.payload);
+    const items = this.db.prepare('SELECT product_id,quantity,price_cents,line_cents FROM sale_item WHERE sale_id=?').all(row.id);
+    const payment = this.db.prepare('SELECT amount_cents,tendered_cents FROM cash_payment WHERE sale_id=?').get(row.id);
+    const movements = this.db.prepare('SELECT product_id,quantity_delta FROM inventory_movement WHERE sale_id=?').all(row.id);
+    const audit = this.db.prepare("SELECT details FROM audit WHERE sale_id=? AND event='LOCAL_CASH_SALE_COMMITTED'").get(row.id);
+    const inconsistent = payload.transactionId !== row.id || !payment || !audit ||
+      JSON.parse(audit.details).payloadHash !== hash(row.payload) ||
+      payment.amount_cents !== payload.subtotalCents || payment.tendered_cents !== payload.payment.tenderedCents ||
+      items.length !== payload.items.length || movements.length !== items.length ||
+      payload.items.some((item) => !items.some((stored) => stored.product_id === item.productId && stored.quantity === item.quantity && stored.price_cents === item.priceCents && stored.line_cents === item.lineTotalCents)) ||
+      items.some((item) => !movements.some((movement) => movement.product_id === item.product_id && movement.quantity_delta === -item.quantity));
+    if (inconsistent) throw new Error('Local sale ledger mismatch. Stop synchronization and investigate the ledger.');
   }
 
   finalize(command, now = new Date()) {
@@ -175,7 +195,7 @@ export class DesktopLedger {
         const lineTotalCents = product.priceCents * item.quantity;
         if (!Number.isSafeInteger(lineTotalCents)) throw new Error('Sale amount overflow.');
         total += lineTotalCents;
-        return { productId: item.productId, quantity: item.quantity, priceCents: product.priceCents, lineTotalCents };
+        return { productId: item.productId, quantity: item.quantity, priceCents: product.priceCents, lineTotalCents, ...(product.reviewTax ? { reviewTax: product.reviewTax } : {}) };
       });
       if (!positiveInt(total) || total > snapshot.maxTotalCents || command.tenderedCents < total) throw new Error('Cash sale exceeds the approved limit or tender is insufficient.');
       const payload = { version: 1, transactionId: command.transactionId, snapshotId: snapshot.id, terminalId: snapshot.terminalId, storeId: snapshot.storeId, cashierId: snapshot.cashierId, createdAt: now.toISOString(), receiptNumber: `OFF-${command.transactionId.toUpperCase()}`, items, subtotalCents: total, discountCents: 0, taxPolicy: POLICY, payment: { method: 'CASH', tenderedCents: command.tenderedCents } };
@@ -197,7 +217,9 @@ export class DesktopLedger {
 
   pending(includeReview = false) {
     const states = includeReview ? "('PENDING_SYNC','CONFLICT','REQUIRES_REVIEW')" : "('PENDING_SYNC')";
-    return this.db.prepare(`SELECT s.id,s.payload,s.signature FROM sale s JOIN outbox o ON o.sale_id=s.id WHERE o.state IN ${states} ORDER BY s.created_at`).all();
+    const rows = this.db.prepare(`SELECT s.id,s.payload,s.signature FROM sale s JOIN outbox o ON o.sale_id=s.id WHERE o.state IN ${states} ORDER BY s.created_at`).all();
+    if (this.privateKey) for (const row of rows) this.verifyLocalSale(row);
+    return rows;
   }
 
   acknowledge(id, response) {
@@ -208,7 +230,13 @@ export class DesktopLedger {
       if (row.state !== response.status) throw new Error('Conflicting server acknowledgment.');
       return;
     }
-    this.db.prepare('UPDATE outbox SET state=?,reason=?,updated_at=? WHERE sale_id=?').run(response.status, response.reason ?? null, new Date().toISOString(), id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = new Date().toISOString();
+      this.db.prepare('UPDATE outbox SET state=?,reason=?,updated_at=? WHERE sale_id=?').run(response.status, response.reason ?? null, now, id);
+      this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(), id, 'SERVER_RECONCILIATION_ACKNOWLEDGED', JSON.stringify({ status: response.status, reason: response.reason ?? null, saleId: response.saleId ?? null }), now);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
   async backupTo(destination, passphrase) {

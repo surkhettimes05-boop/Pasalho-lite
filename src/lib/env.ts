@@ -15,6 +15,8 @@ const baseEnvSchema = z.object({
   MODERN_PRICING_SERVICE_TOKEN: z.string().min(32).optional(),
   MODERN_PRICING_STORE_REFERENCE: z.string().uuid().optional(),
   SESSION_TTL_HOURS: z.coerce.number().int().positive().max(168).default(12),
+  FISCAL_FOUNDATION_ENABLED: z.enum(["true", "false"]).default("false"),
+  CBMS_SIMULATION_ENABLED: z.enum(["true", "false"]).default("false"),
   LOYALTY_EARN_ENABLED: booleanStringFlag,
   LOYALTY_REDEMPTION_ENABLED: z.preprocess(
     (value) => (value === undefined ? "false" : value),
@@ -30,6 +32,9 @@ export function parseEnv(input: Record<string, string | undefined>) {
   }
 
   if (parsed.APP_ENV === "production") {
+    if (parsed.FISCAL_FOUNDATION_ENABLED !== "false" || parsed.CBMS_SIMULATION_ENABLED !== "false") {
+      throw new Error("Production fiscal review and CBMS simulation must remain disabled.");
+    }
     const appUrl = new URL(parsed.APP_URL);
 
     if (appUrl.protocol !== "https:") {
@@ -45,6 +50,13 @@ export function parseEnv(input: Record<string, string | undefined>) {
       );
     }
 
+  }
+
+  if (parsed.FISCAL_FOUNDATION_ENABLED === "true" && !["test", "staging"].includes(parsed.APP_ENV)) {
+    throw new Error("Fiscal review is restricted to test and staging.");
+  }
+  if (parsed.CBMS_SIMULATION_ENABLED === "true" && parsed.APP_ENV !== "test") {
+    throw new Error("CBMS simulation is restricted to test.");
   }
 
   return parsed;
