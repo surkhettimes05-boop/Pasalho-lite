@@ -26,7 +26,8 @@
     $('terminal').textContent = `${state.snapshot.storeName} · ${state.snapshot.cashierName} · ${state.snapshot.terminalId.slice(0, 8)}`;
     $('expiry').textContent = `Approval expires ${new Date(state.snapshot.expiresAt).toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' })}`;
     const pending = state.counts.find((c) => c.state === 'PENDING_SYNC')?.count || 0;
-    $('connection').textContent = `${pending} pending sync`;
+    const unresolved = state.counts.filter((c) => c.state === 'CONFLICT' || c.state === 'REQUIRES_REVIEW').reduce((n, c) => n + c.count, 0);
+    $('connection').textContent = `${state.backendReachable ? 'Backend reachable' : 'Backend unreachable'} · ${pending} pending sync · ${unresolved} need review${state.lastSyncError ? ` · ${state.lastSyncError}` : ''}`;
     renderCatalog(); renderCart(); renderHistory();
   }
   function renderCatalog() {
@@ -119,4 +120,5 @@
   $('backup').onclick = () => run(async () => { const phrase = $('backup-phrase').value; $('backup-phrase').value = ''; if (!phrase) return; const result = await window.pasalho.backup(phrase); message(result ? `Encrypted backup saved: ${result.destination}\nSHA-256: ${result.sha256}` : 'Backup cancelled.'); });
   $('restore').onclick = () => run(async () => { const phrase = $('restore-phrase').value; $('restore-phrase').value = ''; if (!phrase) return; state = await window.pasalho.restore(phrase); if (!state) return; await refresh(); message('Backup restored. Unlock the terminal and reconcile every pending receipt.'); });
   refresh().catch((error) => message(error.message));
+  setInterval(() => { if (!busy) refresh().catch((error) => message(error.message)); }, 10_000);
 })();

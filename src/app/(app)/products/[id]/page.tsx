@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Role } from "@/generated/prisma/client";
-import { updateProductAction } from "@/app/(app)/products/actions";
+import { Role, TaxClassification } from "@/generated/prisma/client";
+import { configureProductTaxAction, updateProductAction } from "@/app/(app)/products/actions";
 import { requirePageRole } from "@/lib/auth/require-role";
 import { prisma } from "@/lib/db";
 
@@ -127,6 +127,28 @@ export default async function ProductEditPage({
             </button>
           </div>
         </form>
+      </section>
+      <section className="panel">
+        <h3>Fiscal tax review classification</h3>
+        <p className="muted">Review only. This does not enable official invoicing or infer a tax category from the product name.</p>
+        <p>Current: <strong>{product.taxClassification}</strong></p>
+        <form action={configureProductTaxAction} className="form-grid">
+          <input type="hidden" name="productId" value={product.id} />
+          <label>
+            Classification
+            <select name="taxClassification" defaultValue={product.taxClassification}>
+              {Object.values(TaxClassification).map((classification) => (
+                <option key={classification} value={classification}>{classification.replaceAll("_", " ")}</option>
+              ))}
+            </select>
+          </label>
+          <label className="span-2">
+            Evidence or review reference
+            <input name="evidence" required maxLength={500} defaultValue={product.taxClassificationEvidence ?? ""} />
+          </label>
+          <div className="form-actions span-2"><button className="primary-button" type="submit">Save review classification</button></div>
+        </form>
+        <Link className="text-link" href="/tax-review">Configure review rate versions</Link>
       </section>
     </div>
   );

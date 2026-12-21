@@ -120,7 +120,14 @@ export class LocalPricingClient {
         if (stored.saleReference === input.saleReference) return;
         if (stored.saleReference) throw new BusinessError("QUOTE_REPLAY", "Pricing quote is bound to a different sale.");
         const bound = await tx.localPricingQuote.updateMany({ where: { id: quote.quoteId, saleReference: null }, data: { saleReference: input.saleReference } });
-        if (bound.count !== 1) throw new BusinessError("QUOTE_REPLAY", "Pricing quote is bound to a different sale.");
+        if (bound.count !== 1) {
+          // Another retry may have claimed the same quote for the same sale while
+          // this transaction waited on the row. Re-read after the conditional write.
+          const claimed = await tx.localPricingQuote.findUnique({ where: { id: quote.quoteId } });
+          if (claimed?.saleReference !== input.saleReference) {
+            throw new BusinessError("QUOTE_REPLAY", "Pricing quote is bound to a different sale.");
+          }
+        }
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

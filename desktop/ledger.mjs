@@ -1,7 +1,7 @@
 import { DatabaseSync, backup as sqliteBackup } from 'node:sqlite';
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID, sign, verify } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { closeSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const POLICY = 'REGULAR_PRICE_TAX_INCLUSIVE';
 const KDF_ROUNDS = 310_000;
@@ -35,6 +35,7 @@ function validateSnapshot(snapshot) {
   const ids = new Set();
   for (const p of snapshot.products) {
     if (!uuid(p.productId) || !p.sku || !p.name || !positiveInt(p.priceCents) || !Number.isSafeInteger(p.availableUnits) || p.availableUnits < 0 || ids.has(p.productId)) throw new Error('Invalid approved product.');
+    if (p.reviewTax && (!['TAXABLE','EXEMPT','ZERO_RATED','UNCLASSIFIED'].includes(p.reviewTax.classification) || (p.reviewTax.rateVersionId !== null && !uuid(p.reviewTax.rateVersionId)) || (p.reviewTax.ratePercent !== null && !/^\d{1,3}\.\d{4}$/.test(p.reviewTax.ratePercent)))) throw new Error('Invalid review tax evidence.');
     ids.add(p.productId);
   }
 }
@@ -46,11 +47,12 @@ export function generateTerminalKey() {
 
 export class DesktopLedger {
   constructor(path) {
-    mkdirSync(dirname(path), { recursive: true });
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    if (!existsSync(path)) closeSync(openSync(path, 'wx', 0o600));
     this.path = path;
     this.db = new DatabaseSync(path, { timeout: 5000 });
     try {
-    this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
+    this.db.exec('PRAGMA temp_store=MEMORY; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
     if (this.db.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('SQLite integrity check failed. Stop billing and restore a verified backup.');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS backend_identity (id INTEGER PRIMARY KEY CHECK(id=1), origin TEXT NOT NULL);
@@ -111,10 +113,12 @@ export class DesktopLedger {
   }
 
   unlock(passphrase) {
+    this.lock();
     const row = this.db.prepare('SELECT encrypted_key FROM terminal LIMIT 1').get();
     if (!row) throw new Error('Terminal has not been provisioned.');
     this.privateKey = createPrivateKey(unseal(row.encrypted_key, passphrase));
-    return this.status();
+    try { return this.status(); }
+    catch (error) { this.lock(); throw error; }
   }
 
   lock() { this.privateKey = null; }
@@ -143,7 +147,26 @@ export class DesktopLedger {
   }
 
   history() {
-    return this.db.prepare('SELECT s.id, s.payload, o.state, o.reason FROM sale s JOIN outbox o ON o.sale_id=s.id ORDER BY s.created_at DESC').all().map((r) => ({ id: r.id, payload: JSON.parse(r.payload), state: r.state, reason: r.reason }));
+    return this.db.prepare('SELECT s.id, s.payload, s.signature, o.state, o.reason FROM sale s JOIN outbox o ON o.sale_id=s.id ORDER BY s.created_at DESC').all().map((r) => {
+      if (this.privateKey) this.verifyLocalSale(r);
+      return { id: r.id, payload: JSON.parse(r.payload), state: r.state, reason: r.reason };
+    });
+  }
+
+  verifyLocalSale(row) {
+    if (!this.privateKey || !verify('sha256', Buffer.from(row.payload), { key: createPublicKey(this.privateKey), dsaEncoding: 'ieee-p1363' }, Buffer.from(row.signature, 'base64'))) throw new Error('Local sale signature invalid. Stop synchronization and investigate the ledger.');
+    const payload = JSON.parse(row.payload);
+    const items = this.db.prepare('SELECT product_id,quantity,price_cents,line_cents FROM sale_item WHERE sale_id=?').all(row.id);
+    const payment = this.db.prepare('SELECT amount_cents,tendered_cents FROM cash_payment WHERE sale_id=?').get(row.id);
+    const movements = this.db.prepare('SELECT product_id,quantity_delta FROM inventory_movement WHERE sale_id=?').all(row.id);
+    const audit = this.db.prepare("SELECT details FROM audit WHERE sale_id=? AND event='LOCAL_CASH_SALE_COMMITTED'").get(row.id);
+    const inconsistent = payload.transactionId !== row.id || !payment || !audit ||
+      JSON.parse(audit.details).payloadHash !== hash(row.payload) ||
+      payment.amount_cents !== payload.subtotalCents || payment.tendered_cents !== payload.payment.tenderedCents ||
+      items.length !== payload.items.length || movements.length !== items.length ||
+      payload.items.some((item) => !items.some((stored) => stored.product_id === item.productId && stored.quantity === item.quantity && stored.price_cents === item.priceCents && stored.line_cents === item.lineTotalCents)) ||
+      items.some((item) => !movements.some((movement) => movement.product_id === item.product_id && movement.quantity_delta === -item.quantity));
+    if (inconsistent) throw new Error('Local sale ledger mismatch. Stop synchronization and investigate the ledger.');
   }
 
   finalize(command, now = new Date()) {
@@ -175,7 +198,7 @@ export class DesktopLedger {
         const lineTotalCents = product.priceCents * item.quantity;
         if (!Number.isSafeInteger(lineTotalCents)) throw new Error('Sale amount overflow.');
         total += lineTotalCents;
-        return { productId: item.productId, quantity: item.quantity, priceCents: product.priceCents, lineTotalCents };
+        return { productId: item.productId, quantity: item.quantity, priceCents: product.priceCents, lineTotalCents, ...(product.reviewTax ? { reviewTax: product.reviewTax } : {}) };
       });
       if (!positiveInt(total) || total > snapshot.maxTotalCents || command.tenderedCents < total) throw new Error('Cash sale exceeds the approved limit or tender is insufficient.');
       const payload = { version: 1, transactionId: command.transactionId, snapshotId: snapshot.id, terminalId: snapshot.terminalId, storeId: snapshot.storeId, cashierId: snapshot.cashierId, createdAt: now.toISOString(), receiptNumber: `OFF-${command.transactionId.toUpperCase()}`, items, subtotalCents: total, discountCents: 0, taxPolicy: POLICY, payment: { method: 'CASH', tenderedCents: command.tenderedCents } };
@@ -197,7 +220,9 @@ export class DesktopLedger {
 
   pending(includeReview = false) {
     const states = includeReview ? "('PENDING_SYNC','CONFLICT','REQUIRES_REVIEW')" : "('PENDING_SYNC')";
-    return this.db.prepare(`SELECT s.id,s.payload,s.signature FROM sale s JOIN outbox o ON o.sale_id=s.id WHERE o.state IN ${states} ORDER BY s.created_at`).all();
+    const rows = this.db.prepare(`SELECT s.id,s.payload,s.signature FROM sale s JOIN outbox o ON o.sale_id=s.id WHERE o.state IN ${states} ORDER BY s.created_at`).all();
+    if (this.privateKey) for (const row of rows) this.verifyLocalSale(row);
+    return rows;
   }
 
   acknowledge(id, response) {
@@ -208,20 +233,34 @@ export class DesktopLedger {
       if (row.state !== response.status) throw new Error('Conflicting server acknowledgment.');
       return;
     }
-    this.db.prepare('UPDATE outbox SET state=?,reason=?,updated_at=? WHERE sale_id=?').run(response.status, response.reason ?? null, new Date().toISOString(), id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = new Date().toISOString();
+      this.db.prepare('UPDATE outbox SET state=?,reason=?,updated_at=? WHERE sale_id=?').run(response.status, response.reason ?? null, now, id);
+      this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(), id, 'SERVER_RECONCILIATION_ACKNOWLEDGED', JSON.stringify({ status: response.status, reason: response.reason ?? null, saleId: response.saleId ?? null }), now);
+      this.db.exec('COMMIT');
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
   async backupTo(destination, passphrase) {
+    if (!this.privateKey) throw new Error('Unlock the terminal before exporting a backup.');
+    if (typeof passphrase !== 'string' || passphrase.length < 12) throw new Error('Passphrase must contain at least 12 characters.');
     if (existsSync(destination)) throw new Error('Backup destination already exists.');
-    const temp = `${this.path}.${randomUUID()}.backup-temp.sqlite`;
+    // Keep SQLite and any temporary journal/WAL/SHM files together on the ledger volume.
+    const scratch = mkdtempSync(join(dirname(this.path), '.pasalho-backup-'));
+    const temp = join(scratch, 'copy.sqlite');
     const sealedTemp = `${destination}.${randomUUID()}.partial`;
     try {
+      closeSync(openSync(temp, 'wx', 0o600));
       await sqliteBackup(this.db, temp);
+      if (!this.privateKey) throw new Error('Terminal locked during backup.');
       const check = new DatabaseSync(temp, { readOnly: true });
-      const good = check.prepare('PRAGMA integrity_check').get().integrity_check === 'ok';
-      check.close();
-      if (!good) throw new Error('Backup integrity verification failed.');
-      const encrypted = seal(readFileSync(temp), passphrase);
+      try {
+        if (check.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('Backup integrity verification failed.');
+      } finally { check.close(); }
+      const bytes = readFileSync(temp);
+      let encrypted;
+      try { encrypted = seal(bytes, passphrase); } finally { bytes.fill(0); }
       const fd = openSync(sealedTemp, 'wx', 0o600);
       try { writeFileSync(fd, encrypted); fsyncSync(fd); } finally { closeSync(fd); }
       const { linkSync } = await import('node:fs');
@@ -237,23 +276,27 @@ export class DesktopLedger {
         } catch (failure) { rmSync(destination, {force:true}); throw failure; }
       }
       return { destination, sha256: hash(encrypted), bytes: Buffer.byteLength(encrypted) };
-    } finally { rmSync(temp, { force: true }); rmSync(sealedTemp, { force: true }); }
+    } finally { rmSync(scratch, { recursive: true, force: true }); rmSync(sealedTemp, { force: true }); }
   }
 
   static restoreFrom(source, destination, passphrase) {
     if (existsSync(destination)) throw new Error('Restore only to a new data location; preserve the existing ledger and unsynchronized sales.');
-    mkdirSync(dirname(destination), { recursive: true });
-    const temp = `${destination}.${randomUUID()}.restoring`;
+    mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+    const scratch = mkdtempSync(join(dirname(destination), '.pasalho-restore-'));
+    const temp = join(scratch, 'restore.sqlite');
     try {
       const plain = unseal(readFileSync(source, 'utf8'), passphrase);
-      const fd = openSync(temp, 'wx', 0o600);
-      try { writeFileSync(fd, plain); fsyncSync(fd); } finally { closeSync(fd); }
+      try {
+        const fd = openSync(temp, 'wx', 0o600);
+        try { writeFileSync(fd, plain); fsyncSync(fd); } finally { closeSync(fd); }
+      } finally { plain.fill(0); }
       const check = new DatabaseSync(temp, { readOnly: true });
-      const good = check.prepare('PRAGMA integrity_check').get().integrity_check === 'ok' && !!check.prepare('SELECT id FROM terminal LIMIT 1').get();
-      check.close();
-      if (!good) throw new Error('Restored ledger failed integrity verification.');
+      try {
+        const good = check.prepare('PRAGMA integrity_check').get().integrity_check === 'ok' && !!check.prepare('SELECT id FROM terminal LIMIT 1').get();
+        if (!good) throw new Error('Restored ledger failed integrity verification.');
+      } finally { check.close(); }
       renameSync(temp, destination);
-    } finally { rmSync(temp, { force: true }); }
+    } finally { rmSync(scratch, { recursive: true, force: true }); }
   }
 
   close() { this.privateKey = null; this.db.close(); }

@@ -140,6 +140,23 @@ describe("Phase 8 cash movement ledger", () => {
     ).rejects.toBeInstanceOf(AuthorizationError);
   });
 
+  it("requires Owner/Admin for manual payouts and exceptional cash corrections", async () => {
+    for (const type of [CashMovementType.CASH_PAYOUT, CashMovementType.OTHER_APPROVED]) {
+      await expect(recordCashMovement(cashier, {
+        operatingDate, type, effect: CashMovementEffect.OUT, amount: "25.00",
+        category: "REVIEW", reason: "Synthetic unauthorized payout",
+        idempotencyKey: `p8-denied-${type}-${suffix}`,
+      })).rejects.toBeInstanceOf(AuthorizationError);
+    }
+    const payout = await recordCashMovement(owner, {
+      operatingDate, type: CashMovementType.CASH_PAYOUT, effect: CashMovementEffect.OUT,
+      amount: "25.00", category: "REVIEW", reason: "Synthetic approved payout",
+      idempotencyKey: `p8-owner-payout-${suffix}`,
+    });
+    expect((await prisma.auditLog.findFirstOrThrow({ where: { entityId: payout.id } })).reviewSignalCode)
+      .toBe("CASH_MANUAL_OUTFLOW");
+  });
+
   it("keeps cash movement evidence append-only in PostgreSQL", async () => {
     await expect(
       prisma.cashMovement.update({

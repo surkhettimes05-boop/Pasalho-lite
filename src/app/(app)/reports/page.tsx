@@ -53,6 +53,7 @@ export default async function ReportsPage({
           <p className="muted">
             Read-only operational reports. Maximum V1 range: 31 days.
           </p>
+          {user.role === "OWNER_ADMIN" ? <p><Link href="/fiscal-review/reports">Fiscal review registers</Link></p> : null}
         </div>
         <form method="get" className="report-range-form">
           <label>

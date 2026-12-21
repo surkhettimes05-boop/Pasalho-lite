@@ -17,6 +17,8 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { recordCreatorReversal } from "@/modules/creator-commission/commission.service";
+import { captureFiscalTaxReturnAdjustments } from "@/modules/fiscal/fiscal-tax-return.service";
+import { captureReviewCreditForReturn } from "@/modules/fiscal/fiscal-review-operations";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
 import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
@@ -564,6 +566,11 @@ export async function processReturn(
             include: returnInclude,
           });
 
+          if (source.sourceType === ReturnSourceType.SALE) {
+            await captureFiscalTaxReturnAdjustments(tx, source.id, record.items);
+            await captureReviewCreditForReturn(tx, record.id, actor.id);
+          }
+
           if (source.customerId && !isRecovery && refundTotal.greaterThan(0)) {
             await recordCreatorReversal(tx, {
               originalSourceType: source.sourceType === ReturnSourceType.SALE ? "SALE" : "CUSTOMER_ORDER",
@@ -696,9 +703,11 @@ export async function processReturn(
               },
               metadata: {
                 sourceReference: source.reference,
+                reason: record.reason,
                 refundWithoutGoods:
                   parsed.items.some((item) => !item.physicallyReturned),
               },
+              reviewSignalCode: parsed.items.some((item) => !item.physicallyReturned) ? "REFUND_WITHOUT_GOODS" : null,
             },
           });
 

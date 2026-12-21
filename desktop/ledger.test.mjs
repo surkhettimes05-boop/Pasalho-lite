@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicKey, randomUUID, verify } from 'node:crypto';
@@ -176,4 +176,56 @@ test('signed offline receipt rejects altered financial payload and wrong termina
       assert.equal(ledger.db.prepare('SELECT SUM(amount_cents) AS n FROM cash_payment').get().n,12500);
     } finally { ledger.close(); }
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('refuses to synchronize a locally altered signed receipt or financial row', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-tamper-'));
+  try {
+    const ledger = new DesktopLedger(join(dir, 'ledger.sqlite'));
+    try {
+      const snapshot = fixture(), keys = generateTerminalKey();
+      ledger.provision(snapshot, keys.privateKeyPem, 'terminal passphrase 123');
+      const sale = ledger.finalize({ transactionId: randomUUID(), items: [{ productId: snapshot.products[0].productId, quantity: 1 }], tenderedCents: 12500 });
+      ledger.db.exec('DROP TRIGGER immutable_payment_update');
+      ledger.db.prepare('UPDATE cash_payment SET amount_cents=1 WHERE sale_id=?').run(sale.payload.transactionId);
+      assert.throws(() => ledger.pending(), /ledger mismatch/);
+      assert.throws(() => ledger.status(), /ledger mismatch/);
+    } finally { ledger.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('storage exhaustion rolls back the entire local cash sale', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-full-'));
+  try {
+    const ledger = new DesktopLedger(join(dir, 'ledger.sqlite'));
+    try {
+      const snapshot = fixture(), keys = generateTerminalKey();
+      snapshot.products = Array.from({ length: 100 }, (_, index) => ({ ...snapshot.products[0], productId: randomUUID(), sku: `FULL-${index}` }));
+      ledger.provision(snapshot, keys.privateKeyPem, 'terminal passphrase 123');
+      const pageCount = ledger.db.prepare('PRAGMA page_count').get().page_count;
+      ledger.db.exec(`PRAGMA max_page_count=${pageCount}`);
+      assert.throws(() => ledger.finalize({ transactionId: randomUUID(), items: snapshot.products.map((product) => ({ productId: product.productId, quantity: 1 })), tenderedCents: 1_250_000 }));
+      for (const table of ['sale', 'sale_item', 'cash_payment', 'inventory_movement', 'outbox', 'audit']) assert.equal(ledger.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
+    } finally { ledger.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('lock and failed unlock prevent exports, transient SQLite files stay private and are removed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-private-'));
+  const path = join(dir, 'terminal.sqlite');
+  const archive = join(dir, 'external.backup');
+  const ledger = new DesktopLedger(path);
+  try {
+    ledger.provision(fixture(), generateTerminalKey().privateKeyPem, 'terminal passphrase 123');
+    assert.throws(() => ledger.unlock('wrong terminal phrase'));
+    assert.equal(ledger.status().unlocked, false);
+    await assert.rejects(ledger.backupTo(archive, 'independent backup phrase'), /Unlock/);
+    ledger.unlock('terminal passphrase 123');
+    await ledger.backupTo(archive, 'independent backup phrase');
+    ledger.lock();
+    await assert.rejects(ledger.backupTo(join(dir, 'locked'), 'independent backup phrase'), /Unlock/);
+    assert.throws(() => DesktopLedger.restoreFrom(archive, join(dir, 'bad.sqlite'), 'wrong backup phrase'));
+    DesktopLedger.restoreFrom(archive, join(dir, 'valid.sqlite'), 'independent backup phrase');
+    assert.deepEqual(readdirSync(dir).filter(f => f.startsWith('.pasalho-') || f.endsWith('.partial')), []);
+  } finally { ledger.close(); rmSync(dir, { recursive: true, force: true }); }
 });

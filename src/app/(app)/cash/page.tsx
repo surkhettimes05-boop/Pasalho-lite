@@ -40,7 +40,7 @@ export default async function CashPage({
     success?: string;
   }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
+  const actor = await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const params = await searchParams;
   const operatingDate = params.date ?? getNepalOperatingDateKey();
   const history = await getCashMovementPage({
@@ -127,10 +127,10 @@ export default async function CashPage({
               <option value={CashMovementType.OPENING_CASH}>Opening cash</option>
               <option value={CashMovementType.CASH_ADDED}>Cash added</option>
               <option value={CashMovementType.EXPENSE}>Expense</option>
-              <option value={CashMovementType.CASH_PAYOUT}>Cash payout</option>
-              <option value={CashMovementType.OTHER_APPROVED}>
-                Other approved
-              </option>
+              {actor.role === Role.OWNER_ADMIN ? <>
+                <option value={CashMovementType.CASH_PAYOUT}>Cash payout</option>
+                <option value={CashMovementType.OTHER_APPROVED}>Other approved</option>
+              </> : null}
             </select>
           </label>
           <label>

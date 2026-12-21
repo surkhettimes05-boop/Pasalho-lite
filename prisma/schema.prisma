@@ -70,6 +70,29 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum TaxClassification {
+  UNCLASSIFIED
+  TAXABLE
+  EXEMPT
+  ZERO_RATED
+}
+
+enum CbmsReviewStatus {
+  PENDING
+  IN_FLIGHT
+  RETRY_WAIT
+  ACKNOWLEDGED
+  REJECTED
+  UNRESOLVED
+}
+
+enum InputVatEligibility {
+  UNREVIEWED
+  ELIGIBLE
+  INELIGIBLE
+  MIXED
+}
+
 enum LoyaltyTransactionType {
   EARN
   REVERSAL
@@ -165,6 +188,8 @@ model User {
   transfersDispatched Transfer[]           @relation("TransferDispatchedBy")
   transfersReceived   Transfer[]           @relation("TransferReceivedBy")
   salesFinalized      Sale[]               @relation("SaleFinalizedBy")
+  fiscalInvoicesCaptured FiscalInvoice[]
+  taxRatesConfigured TaxRateVersion[]
   paymentsRecorded    Payment[]            @relation("PaymentRecordedBy")
   loyaltyTransactions LoyaltyTransaction[]
   customerOrdersCreated CustomerOrder[] @relation("CustomerOrderCreatedBy")
@@ -173,6 +198,7 @@ model User {
   dailyClosesClosed    DailyClose[] @relation("DailyCloseClosedBy")
   dailyClosesReopened  DailyClose[] @relation("DailyCloseReopenedBy")
   auditLogs           AuditLog[]
+  cbmsReviewEvents    CbmsReviewEvent[]
   productImportBatches ProductImportBatch[]
   offlineTerminalsApproved OfflineTerminal[] @relation("OfflineTerminalApprovedBy")
   offlineTerminalsAssigned OfflineTerminal[] @relation("OfflineTerminalCashier")
@@ -206,6 +232,7 @@ model Location {
   transfersFrom      Transfer[]          @relation("TransferFromLocation")
   transfersTo        Transfer[]          @relation("TransferToLocation")
   sales              Sale[]
+  fiscalSeries       FiscalSeries[]
   customerOrders     CustomerOrder[]
   reservations       InventoryReservation[]
   cashMovements      CashMovement[]
@@ -230,6 +257,8 @@ model Product {
   warehouseMinStock    Decimal               @default(0) @db.Decimal(14, 3)
   storeMinStock        Decimal               @default(0) @db.Decimal(14, 3)
   active               Boolean               @default(true)
+  taxClassification    TaxClassification     @default(UNCLASSIFIED)
+  taxClassificationEvidence String?
   stockBalances        StockBalance[]
   inventoryMovements   InventoryMovement[]
   purchaseReceiptItems PurchaseReceiptItem[]
@@ -288,6 +317,7 @@ model Supplier {
   name      String
   phone     String?
   notes     String?
+  taxRegistrationNumber String?
   active    Boolean           @default(true)
   receipts  PurchaseReceipt[]
   createdAt DateTime          @default(now())
@@ -302,6 +332,10 @@ model PurchaseReceipt {
   receiptNumber     String                @unique
   supplierId        String?
   supplierReference String?
+  supplierTaxInvoiceNumber String?
+  supplierTaxInvoiceDate DateTime?
+  supplierTaxRegistrationSnapshot String?
+  inputVatEligibility InputVatEligibility @default(UNREVIEWED)
   status            PurchaseReceiptStatus @default(DRAFT)
   receivedAt        DateTime
   postedAt          DateTime?
@@ -324,6 +358,7 @@ model PurchaseReceiptItem {
   quantity          Decimal         @db.Decimal(14, 3)
   unitCost          Decimal         @db.Decimal(12, 2)
   lineTotal         Decimal         @db.Decimal(14, 2)
+  inputVatEligibility InputVatEligibility @default(UNREVIEWED)
   purchaseReceipt   PurchaseReceipt @relation(fields: [purchaseReceiptId], references: [id], onDelete: Restrict)
   product           Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
 
@@ -392,6 +427,8 @@ model Customer {
   creatorCommissions CreatorCommissionEntry[]
   phoneDisplay     String
   name             String?
+  reviewPan        String?
+  reviewVat        String?
   notes            String?
   active           Boolean              @default(true)
   loyaltyAccount   LoyaltyAccount?
@@ -521,6 +558,7 @@ model Sale {
   customer          Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
   finalizedBy       User          @relation("SaleFinalizedBy", fields: [finalizedByUserId], references: [id], onDelete: Restrict)
   items             SaleItem[]
+  fiscalInvoice     FiscalInvoice?
   offlineSubmission OfflineSubmission?
   offlineResolution OfflineResolution?
   createdAt         DateTime      @default(now())
@@ -612,10 +650,219 @@ model SaleItem {
   promotionSnapshot   Json?    @db.JsonB
   currency            String?
   sale                Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  fiscalInvoiceItem   FiscalInvoiceItem?
   product             Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@unique([saleId, productId])
   @@index([productId])
+}
+
+// Internal review evidence only. These numbers are not statutory bill numbers.
+model FiscalSeries {
+  id              String @id @default(uuid())
+  seriesKey       String @unique
+  storeLocationId String
+  lastNumber      Int @default(0)
+  createdAt       DateTime @default(now())
+  storeLocation   Location @relation(fields: [storeLocationId], references: [id], onDelete: Restrict)
+  invoices        FiscalInvoice[]
+
+  @@index([storeLocationId])
+}
+
+model FiscalInvoice {
+  id                  String @id @default(uuid())
+  saleId              String @unique
+  seriesId            String
+  internalNumber      Int @default(0)
+  recordStatus        String @default("REVIEW_ONLY")
+  currency            String
+  subtotal            Decimal @db.Decimal(14, 2)
+  discountTotal       Decimal @db.Decimal(14, 2)
+  total               Decimal @db.Decimal(14, 2)
+  taxBase             Decimal? @db.Decimal(14, 2)
+  taxAmount           Decimal? @db.Decimal(14, 2)
+  paymentMethod       PaymentMethod
+  saleFinalizedAt     DateTime
+  capturedAt          DateTime @default(now())
+  capturedByUserId    String
+  sale                Sale @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  series              FiscalSeries @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+  capturedBy          User @relation(fields: [capturedByUserId], references: [id], onDelete: Restrict)
+  items               FiscalInvoiceItem[]
+  document            FiscalReviewDocument?
+  printEvents         FiscalReviewPrintEvent[]
+  notes               FiscalReviewNote[]
+  cbmsOutbox          CbmsReviewOutbox?
+
+  @@unique([seriesId, internalNumber])
+  @@index([capturedAt])
+}
+
+// Synthetic review integration only. No official CBMS payload or credential is stored.
+model CbmsReviewOutbox {
+  id             String @id @default(uuid())
+  invoiceId      String @unique
+  documentSha256 String
+  status         CbmsReviewStatus @default(PENDING)
+  attemptCount   Int @default(0)
+  nextAttemptAt  DateTime @default(now())
+  claimToken     String?
+  leaseUntil     DateTime?
+  lastOutcome    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  attempts       CbmsReviewAttempt[]
+  reviews        CbmsReviewEvent[]
+
+  @@index([status, nextAttemptAt])
+}
+
+// STARTED and RESULT events are separate append-only rows for each attempt.
+model CbmsReviewAttempt {
+  id             String @id @default(uuid())
+  outboxId       String
+  attemptNumber  Int
+  event          String
+  outcome        String?
+  httpStatus     Int?
+  responseCode   String?
+  evidenceSha256 String?
+  createdAt      DateTime @default(now())
+  outbox         CbmsReviewOutbox @relation(fields: [outboxId], references: [id], onDelete: Restrict)
+
+  @@unique([outboxId, attemptNumber, event])
+  @@index([outboxId, createdAt])
+}
+
+model CbmsReviewEvent {
+  id          String @id @default(uuid())
+  outboxId    String
+  actorUserId String
+  reason      String
+  createdAt   DateTime @default(now())
+  outbox      CbmsReviewOutbox @relation(fields: [outboxId], references: [id], onDelete: Restrict)
+  actor       User @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([outboxId, createdAt])
+}
+
+// Append-only review evidence. Document contents are captured in the sale transaction.
+model FiscalReviewProfile {
+  id                 String @id @default(uuid())
+  storeLocationId    String
+  version            Int
+  sellerName         String
+  sellerPan          String?
+  sellerVat          String?
+  branchLabel        String?
+  fiscalYearLabel    String?
+  address            String?
+  phone              String?
+  configuredByUserId String
+  createdAt          DateTime @default(now())
+
+  @@unique([storeLocationId, version])
+}
+
+model FiscalReviewDocument {
+  id          String @id @default(uuid())
+  invoiceId   String @unique
+  snapshot    Json @db.JsonB
+  sha256      String
+  createdAt   DateTime @default(now())
+  invoice     FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+}
+
+model FiscalReviewPrintEvent {
+  id             String @id @default(uuid())
+  invoiceId      String
+  requestKey     String
+  event          String
+  template       String
+  actorUserId    String
+  createdAt      DateTime @default(now())
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([requestKey, event])
+  @@index([invoiceId, createdAt])
+}
+
+model FiscalReviewNote {
+  id             String @id @default(uuid())
+  invoiceId      String
+  returnId       String? @unique
+  requestKey     String @unique
+  kind           String
+  grossAmount    Decimal @db.Decimal(14, 2)
+  taxBase        Decimal @db.Decimal(14, 2)
+  taxAmount      Decimal @db.Decimal(14, 2)
+  reason         String
+  snapshot       Json @db.JsonB
+  sha256         String
+  actorUserId    String
+  createdAt      DateTime @default(now())
+  invoice        FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, createdAt])
+}
+
+model FiscalInvoiceItem {
+  id                  String @id @default(uuid())
+  invoiceId           String
+  saleItemId          String @unique
+  skuSnapshot         String
+  productNameSnapshot String
+  quantity            Decimal @db.Decimal(14, 3)
+  regularUnitPrice    Decimal @db.Decimal(12, 2)
+  appliedUnitPrice    Decimal @db.Decimal(12, 2)
+  discountAmount      Decimal @db.Decimal(14, 2)
+  lineTotal           Decimal @db.Decimal(14, 2)
+  taxClassification   TaxClassification?
+  taxRateVersionId    String?
+  taxRatePercent      Decimal? @db.Decimal(7, 4)
+  taxBase             Decimal? @db.Decimal(14, 2)
+  taxAmount           Decimal? @db.Decimal(14, 2)
+  invoice             FiscalInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  saleItem            SaleItem @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
+  taxRateVersion      TaxRateVersion? @relation(fields: [taxRateVersionId], references: [id], onDelete: Restrict)
+  returnAdjustments   FiscalTaxReturnAdjustment[]
+
+  @@index([invoiceId])
+}
+
+// Configuration is evidence-backed and append-only; rates are synthetic until verified.
+model TaxRateVersion {
+  id              String @id @default(uuid())
+  classification  TaxClassification
+  version         Int
+  effectiveFrom   DateTime
+  ratePercent     Decimal @db.Decimal(7, 4)
+  evidence        String
+  configuredByUserId String
+  createdAt       DateTime @default(now())
+  configuredBy    User @relation(fields: [configuredByUserId], references: [id], onDelete: Restrict)
+  fiscalItems     FiscalInvoiceItem[]
+
+  @@unique([classification, version])
+  @@unique([classification, effectiveFrom])
+}
+
+model FiscalTaxReturnAdjustment {
+  id                  String @id @default(uuid())
+  returnItemId        String @unique
+  fiscalInvoiceItemId String
+  taxClassification   TaxClassification
+  taxRatePercent      Decimal @db.Decimal(7, 4)
+  grossAdjustment     Decimal @db.Decimal(14, 2)
+  taxBaseAdjustment   Decimal @db.Decimal(14, 2)
+  taxAmountAdjustment Decimal @db.Decimal(14, 2)
+  createdAt           DateTime @default(now())
+  returnItem          ReturnItem @relation(fields: [returnItemId], references: [id], onDelete: Restrict)
+  fiscalInvoiceItem   FiscalInvoiceItem @relation(fields: [fiscalInvoiceItemId], references: [id], onDelete: Restrict)
+
+  @@index([fiscalInvoiceItemId])
 }
 
 model CustomerOrder {
@@ -731,6 +978,7 @@ model ReturnItem {
   refundAmount       Decimal      @default(0) @db.Decimal(14, 2)
   returnRecord       ReturnRecord @relation(fields: [returnId], references: [id], onDelete: Restrict)
   product            Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  fiscalTaxAdjustment FiscalTaxReturnAdjustment?
 
   @@unique([returnId, originalLineId])
   @@index([originalLineId])
@@ -836,9 +1084,21 @@ model AuditLog {
   beforeData  Json?
   afterData   Json?
   metadata    Json?
+  reviewSignalCode String?
   actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
 
   @@index([entityType, entityId, createdAt])
   @@index([actorUserId])
+  @@index([reviewSignalCode, createdAt])
+}
+
+/// An opaque per-identifier budget shared by all login processes.
+model LoginThrottle {
+  id          String   @id
+  attempts    Int
+  reservation String   @db.Uuid
+  expiresAt   DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
 }

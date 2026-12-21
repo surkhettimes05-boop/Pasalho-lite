@@ -12,7 +12,8 @@ ECDSA P-256 key is generated in the browser; its private key is nonextractable
 and held in IndexedDB, while its public key, store, assigned cashier, owner,
 and approval audit are stored in PostgreSQL. The server creates an immutable
 eight-hour snapshot of selected SKUs, barcodes, regular prices, local available
-stock, and policy. The regular price comes from Lite's catalog.
+stock, policy, and review-only tax classification/rate identity. The regular
+price comes from Lite's catalog.
 The owner-reviewed price list is submitted with the approval; if the catalog
 changes between review and submission, the server rejects it for re-review.
 
@@ -26,7 +27,7 @@ inspection; it does not secure a compromised browser or unlocked device.
 Only anonymous, whole-unit, cash sales are supported offline. No QR, COD,
 customer lookup, membership price, promotion, loyalty, return, or refund is
 permitted. The current regular price is treated as tax inclusive and no
-separate tax amount is calculated. A sale is capped at NPR 50,000. The local
+separate tax amount is calculated on the device. A sale is capped at NPR 50,000. The local
 stock projection subtracts all locally completed sales for the snapshot,
 including conflict cases. The local balance is provisional because another
 terminal or online order can consume the same physical stock.
@@ -63,7 +64,8 @@ sale IDs from a committed transaction. Interrupted requests are retried.
 
 Insufficient stock becomes `CONFLICT` with no sale or stock deduction. A
 revoked device, changed cashier role, expired snapshot, clock mismatch,
-deactivated product, late submission, or already-closed operating day becomes
+deactivated product, changed current regular price, changed or unverified review
+tax configuration, late submission, or already-closed operating day becomes
 `REQUIRES_REVIEW`. The signed payload and audit evidence remain in PostgreSQL
 for owner investigation. A conflict is not retried automatically and a
 completed receipt or cash amount is never silently rewritten. The owner must
@@ -101,7 +103,7 @@ paper-receipt investigation.
 2. Keep the terminal passphrase with the assigned cashier through the store's
    secure handover process. Do not enter it on a shared/untrusted device.
 3. During an outage, use only the offline cash register. Printed receipts say
-   **OFFLINE · Locally completed · Pending server confirmation**.
+   **NOT A TAX INVOICE** and **OFFLINE · Locally completed · Pending server confirmation**.
 4. On reconnection, sign in as the assigned cashier, unlock the terminal, and
    wait for `SYNCED`. Investigate every `CONFLICT` or `REQUIRES_REVIEW` item.
 5. Before daily close, confirm there are no pending local receipts. The server
@@ -130,21 +132,41 @@ storage corruption, quota failure, OS reinstall, device theft, or device loss
 can destroy unsynchronized sales. Browser clocks and signing keys can be
 manipulated on compromised devices. The browser print dialog is not a tested
 ESC/POS or fiscal-printer integration. A second terminal and online orders
-can conflict with provisional stock. No portable encrypted recovery export or
-installed POS runtime is implemented.
+can conflict with provisional stock. No portable browser recovery export is
+implemented.
 
-For a production durability guarantee across device failure, use an installed
-POS runtime with an encrypted, fsynced local transaction log and tested backup
-or replication to a second local medium, plus a locally verified operator
-credential and controlled clock. That runtime and hardware tests remain launch
-blockers. This browser implementation must be treated as a reviewable pilot,
-not declared production ready on automated tests alone.
+The installed Windows Electron register uses SQLite WAL with full synchronous
+commits, immutable financial rows, a local outbox, a passphrase-encrypted signing
+key and encrypted backup/restore to an independent file. After unlock it verifies
+each signed receipt against local item, payment, movement and append-only audit
+rows before sync or reprint. It probes backend readiness and retries pending
+receipts when connectivity returns; conflicts remain for Owner/Admin review.
+The database file contains transaction details in the Windows user profile and
+is not itself encrypted. Protect the profile, passphrase and backup media; a
+compromised unlocked OS account remains outside this protection. A verified
+independent backup and real hardware/power-loss exercise remain launch gates.
+
+When the review-only fiscal gate is enabled in test or staging, tax metadata is
+captured with the approved snapshot and signed line payload. It is evidence,
+not a local VAT calculation. Changed tax identity, missing rate, or unclassified
+SKU blocks automatic fiscal review posting. Successful server reconciliation
+creates the sale, payment, stock movement, review invoice, immutable tax/document
+snapshots and CBMS mock outbox in one PostgreSQL transaction. Original local
+capture time and later server review capture time are both retained. No official
+invoice number or live CBMS transmission is allocated on the device.
+
+The server dashboard counts received synchronized, refunded, conflicted and
+unresolved submissions. It cannot count receipts stranded on disconnected
+terminals; check each terminal before close. Neither the browser nor installed
+register is approved for official fiscal billing.
 
 ## Acceptance evidence still required
 
 The integration suite covers an isolated approved price snapshot, signed cash
-ingestion, idempotent replay, ledger/payment/loyalty checks, historical price
-preservation, expiry/revocation review, and two-terminal stock conflict. Before
+ingestion, idempotent replay, ledger/payment/loyalty checks, changed-price
+review with original-price posting, expiry/revocation review, tax change review,
+fiscal transaction rollback, concurrent two-terminal review posting, and stock
+conflict. Before
 launch, run store hardware tests and a recovery exercise. The browser suite
 uses real Edge/IndexedDB and simulated network outages, with fixture responses
 for provisioning and synchronization. The HTTP E2E test exercises the actual

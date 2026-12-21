@@ -13,7 +13,11 @@ function git(...args) {
 const branch = process.env.GITHUB_HEAD_REF
   || process.env.GITHUB_REF?.replace(/^refs\/heads\//, '')
   || git('rev-parse', '--abbrev-ref', 'HEAD');
-if (branch !== 'feature/standalone-supermarket-pos') {
+const pullRequestBuild = process.env.GITHUB_ACTIONS === 'true'
+  && process.env.GITHUB_EVENT_NAME === 'pull_request'
+  && branch === 'draft/ird-bill-series-review'
+  && process.env.GITHUB_HEAD_REF === branch;
+if (branch !== 'feature/standalone-supermarket-pos' && !pullRequestBuild) {
   throw new Error(`Refusing pilot packaging from branch ${branch}.`);
 }
 

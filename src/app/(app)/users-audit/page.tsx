@@ -5,7 +5,7 @@ import {
 } from "@/app/(app)/users-audit/actions";
 import { requirePageRole } from "@/lib/auth/require-role";
 import { formatNepalDateTime } from "@/lib/time";
-import { getUsersAndAudit } from "@/modules/users/user.service";
+import { getFinancialReviewSignals, getUsersAndAudit } from "@/modules/users/user.service";
 
 const errors: Record<string, string> = {
   USER_EMAIL_EXISTS: "That staff email already exists.",
@@ -28,7 +28,7 @@ export default async function UsersAuditPage({
 }) {
   const actor = await requirePageRole([Role.OWNER_ADMIN]);
   const params = await searchParams;
-  const data = await getUsersAndAudit(1, 100);
+  const [data, signals] = await Promise.all([getUsersAndAudit(actor, 1, 100), getFinancialReviewSignals(actor)]);
 
   return (
     <div className="page-stack">
@@ -53,6 +53,16 @@ export default async function UsersAuditPage({
           Staff access updated.
         </p>
       ) : null}
+
+      <section className="panel">
+        <div className="panel-heading"><div><p className="eyebrow">Review signals</p><h3>Financial activity for review</h3>
+          <p className="muted">These signals identify records to inspect. They do not establish misconduct.</p></div></div>
+        {signals.length === 0 ? <p className="muted">No flagged activity recorded.</p> : <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>Time</th><th>Signal</th><th>Record</th><th>Actor</th></tr></thead><tbody>{signals.map((signal) =>
+            <tr key={signal.id}><td>{formatNepalDateTime(signal.createdAt)}</td><td>{signal.reviewSignalCode?.replaceAll("_", " ")}</td>
+              <td>{signal.entityType}<small>{signal.entityId}</small></td><td>{signal.actor?.name ?? "System / unavailable actor"}</td></tr>)}</tbody>
+        </table></div>}
+      </section>
 
       <section className="panel">
         <div className="panel-heading">

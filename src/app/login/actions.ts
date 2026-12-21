@@ -6,9 +6,7 @@ import { z } from "zod";
 import { authenticateCredentials } from "@/lib/auth/service";
 import {
   clearLoginFailures,
-  checkLoginRateLimit,
-  getLoginRateLimitKey,
-  recordLoginFailure,
+  reserveLoginAttempt,
 } from "@/lib/auth/login-rate-limit";
 import {
   createSession,
@@ -18,7 +16,7 @@ import { env } from "@/lib/env";
 import { writeOperationLog } from "@/lib/operation-log";
 
 const loginSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().max(254).email(),
   password: z.string().min(1).max(256),
 });
 
@@ -29,14 +27,18 @@ export async function loginAction(formData: FormData) {
   });
   const requestHeaders = await headers();
   const requestId = requestHeaders.get("x-request-id");
-  const ip =
-    requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    requestHeaders.get("x-real-ip");
   const email = parsed.success ? parsed.data.email : "invalid-input";
-  const rateKey = getLoginRateLimitKey(email, ip);
-  const limit = checkLoginRateLimit(rateKey);
+  const attempt = await reserveLoginAttempt(email).catch(() => {
+    writeOperationLog({
+      requestId,
+      operation: "AUTH_LOGIN",
+      status: "failure",
+      errorCategory: "THROTTLE_UNAVAILABLE",
+    });
+    redirect("/login?error=invalid");
+  });
 
-  if (!limit.allowed) {
+  if (!attempt) {
     writeOperationLog({
       requestId,
       operation: "AUTH_LOGIN",
@@ -47,7 +49,6 @@ export async function loginAction(formData: FormData) {
   }
 
   if (!parsed.success) {
-    recordLoginFailure(rateKey);
     writeOperationLog({
       requestId,
       operation: "AUTH_LOGIN",
@@ -63,7 +64,6 @@ export async function loginAction(formData: FormData) {
   );
 
   if (!user) {
-    recordLoginFailure(rateKey);
     writeOperationLog({
       requestId,
       operation: "AUTH_LOGIN",
@@ -73,7 +73,7 @@ export async function loginAction(formData: FormData) {
     redirect("/login?error=invalid");
   }
 
-  clearLoginFailures(rateKey);
+  await clearLoginFailures(attempt);
   const { token, expiresAt } = await createSession(user.id);
   const cookieStore = await cookies();
 
