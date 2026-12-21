@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, session } from 'electron';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -86,6 +86,7 @@ function receiptHtml(sale) {
 }
 
 async function printReceipt(id) {
+  if (!requireLedger().status().unlocked) throw new Error('Unlock the terminal before printing.');
   const sale = requireLedger().history().find((row) => row.id === id);
   if (!sale) throw new Error('Receipt not found in local ledger.');
   if (process.env.NODE_ENV === 'test' && process.env.PASALHO_DESKTOP_TEST_PRINT_FAIL === '1') return { printed: false, reason: 'simulated unavailable printer' };
@@ -216,6 +217,8 @@ app.whenReady().then(() => {
     try { backendUrl = normalizedBackend(JSON.parse(readFileSync(settingsPath(), 'utf8')).backendUrl); } catch { backendUrl = null; }
     if (ledger?.snapshot()) backendUrl = ledger.backendOrigin();
   }
+  powerMonitor.on('lock-screen', () => ledger?.lock());
+  powerMonitor.on('suspend', () => ledger?.lock());
   setupIpc();
   window = new BrowserWindow({ width: 1200, height: 860, minWidth: 900, minHeight: 650, title: 'PASALHO POS', webPreferences: { preload: join(import.meta.dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

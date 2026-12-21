@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPublicKey, randomUUID, verify } from 'node:crypto';
@@ -208,4 +208,24 @@ test('storage exhaustion rolls back the entire local cash sale', () => {
       for (const table of ['sale', 'sale_item', 'cash_payment', 'inventory_movement', 'outbox', 'audit']) assert.equal(ledger.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
     } finally { ledger.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('lock and failed unlock prevent exports, transient SQLite files stay private and are removed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pasalho-private-'));
+  const path = join(dir, 'terminal.sqlite');
+  const archive = join(dir, 'external.backup');
+  const ledger = new DesktopLedger(path);
+  try {
+    ledger.provision(fixture(), generateTerminalKey().privateKeyPem, 'terminal passphrase 123');
+    assert.throws(() => ledger.unlock('wrong terminal phrase'));
+    assert.equal(ledger.status().unlocked, false);
+    await assert.rejects(ledger.backupTo(archive, 'independent backup phrase'), /Unlock/);
+    ledger.unlock('terminal passphrase 123');
+    await ledger.backupTo(archive, 'independent backup phrase');
+    ledger.lock();
+    await assert.rejects(ledger.backupTo(join(dir, 'locked'), 'independent backup phrase'), /Unlock/);
+    assert.throws(() => DesktopLedger.restoreFrom(archive, join(dir, 'bad.sqlite'), 'wrong backup phrase'));
+    DesktopLedger.restoreFrom(archive, join(dir, 'valid.sqlite'), 'independent backup phrase');
+    assert.deepEqual(readdirSync(dir).filter(f => f.startsWith('.pasalho-') || f.endsWith('.partial')), []);
+  } finally { ledger.close(); rmSync(dir, { recursive: true, force: true }); }
 });

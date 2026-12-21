@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { open, readFile, rename, rm, stat, mkdir, readdir, type FileHandle } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import pg from "pg";
-import { collectSnapshot, snapshot, tables } from "./verify-restore";
+import { collectSnapshot, snapshot } from "./verify-restore";
 
 const { Client } = pg;
 const magic = Buffer.from("PASALHO1");
@@ -89,7 +89,7 @@ async function backup() {
     checksum.update(final); checksum.update(tag);
     await file.sync(); await file.close(); file = undefined;
     await client.query("COMMIT");
-    const fields = { format: 1, archive: name, capturedAt: exported.rows[0].captured_at.toISOString(), sha256: checksum.digest("hex"), source, tablesVerified: tables.length };
+    const fields = { format: 1, archive: name, capturedAt: exported.rows[0].captured_at.toISOString(), sha256: checksum.digest("hex"), source, tablesVerified: Object.keys(source.counts).length };
     const mac = createHmac("sha256", key).update(JSON.stringify(fields)).digest("hex");
     const manifestTemp = `${archive}.json.part`;
     const manifest = await open(manifestTemp, "wx", 0o600);
@@ -103,7 +103,7 @@ async function backup() {
       const path = join(dir, old);
       await rm(path); await rm(`${path}.json`);
     }
-    console.log(JSON.stringify({ status: "verified-encrypted-backup", archive, tablesVerified: tables.length, durationMs: Math.round(performance.now() - started), capturedAt: fields.capturedAt, sha256: fields.sha256 }));
+    console.log(JSON.stringify({ status: "verified-encrypted-backup", archive, tablesVerified: Object.keys(source.counts).length, durationMs: Math.round(performance.now() - started), capturedAt: fields.capturedAt, sha256: fields.sha256 }));
   } catch (error) {
     dump?.child.kill();
     await client.query("ROLLBACK").catch(() => {});
@@ -161,7 +161,7 @@ async function restore(archiveArg: string) {
     } catch (error) { restoreProcess.child.stdin.destroy(); restoreProcess.child.kill(); throw error; }
     const restored = await snapshot(target);
     if (JSON.stringify(restored) !== JSON.stringify(fields.source)) throw new Error("Restored financial evidence does not match backup snapshot");
-    console.log(JSON.stringify({ status: "verified-isolated-restore", archive, tablesVerified: tables.length, durationMs: Math.round(performance.now() - started), capturedAt: fields.capturedAt }));
+    console.log(JSON.stringify({ status: "verified-isolated-restore", archive, tablesVerified: Object.keys(restored.counts).length, durationMs: Math.round(performance.now() - started), capturedAt: fields.capturedAt }));
   } finally { await input.close(); }
 }
 

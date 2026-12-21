@@ -52,7 +52,10 @@ export async function collectSnapshot(client: pg.Client) {
     const counts: Record<string, number> = {};
     const digests: Record<string, string> = {};
 
-    for (const table of tables) {
+    // Older signed backups predate the throttle table. Reproduce their
+    // original evidence exactly when restoring an older schema.
+    const throttle = await client.query(`SELECT to_regclass('public."LoginThrottle"') IS NOT NULL AS present`);
+    for (const table of throttle.rows[0].present ? [...tables, "LoginThrottle"] : tables) {
       const result = await client.query(
         `SELECT COUNT(*)::int AS count FROM "${table}"`,
       );
@@ -116,5 +119,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (JSON.stringify(source) !== JSON.stringify(restored)) {
     throw new Error("Backup restore financial evidence mismatch.");
   }
-  console.log(JSON.stringify({ status: "ok", tablesVerified: tables.length, rowsVerified: Object.values(source.counts).reduce((sum, count) => sum + count, 0) }));
+  console.log(JSON.stringify({ status: "ok", tablesVerified: Object.keys(source.counts).length, rowsVerified: Object.values(source.counts).reduce((sum, count) => sum + count, 0) }));
 }

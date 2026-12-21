@@ -44,8 +44,11 @@ try {
     await admin.query(`GRANT SELECT, INSERT, UPDATE ON TABLE "CbmsReviewOutbox" TO ${r}`);
     await admin.query(`GRANT SELECT, INSERT ON TABLE "CbmsReviewAttempt", "CbmsReviewEvent" TO ${r}`);
     await admin.query(`GRANT SELECT, INSERT ON TABLE "AuditLog", "CashMovement", "InventoryMovement" TO ${r}`);
+    await admin.query(`REVOKE ALL ON TABLE "LoginThrottle" FROM ${r}`);
+    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "LoginThrottle" TO ${r}`);
     const { rows: [rights] } = await admin.query(`
-      SELECT has_schema_privilege($1, 'public', 'CREATE') AS schema_create,
+      SELECT has_table_privilege($1, '"LoginThrottle"', 'TRUNCATE') AS throttle_truncate,
+             has_schema_privilege($1, 'public', 'CREATE') AS schema_create,
              has_database_privilege($1, current_database(), 'CREATE') AS database_create,
              has_table_privilege($1, '"FiscalSeries"', 'UPDATE') AS series_update,
              has_table_privilege($1, '"FiscalInvoice"', 'UPDATE') AS invoice_update,
@@ -68,7 +71,7 @@ try {
              has_table_privilege($1, '"_prisma_migrations"', 'INSERT') AS migration_insert,
              has_table_privilege($1, '"FiscalInvoice"', 'INSERT') AS invoice_insert
     `, [runtimeRole]);
-    if (rights.schema_create || rights.database_create || rights.series_update ||
+    if (rights.throttle_truncate || rights.schema_create || rights.database_create || rights.series_update ||
         rights.invoice_update || rights.invoice_delete || rights.item_update ||
         rights.item_delete || rights.rate_update || rights.adjustment_delete || rights.document_update || rights.note_delete ||
         !rights.cbms_outbox_insert || rights.cbms_outbox_delete || !rights.cbms_attempt_insert ||

@@ -1092,3 +1092,13 @@ model AuditLog {
   @@index([actorUserId])
   @@index([reviewSignalCode, createdAt])
 }
+
+/// An opaque per-identifier budget shared by all login processes.
+model LoginThrottle {
+  id          String   @id
+  attempts    Int
+  reservation String   @db.Uuid
+  expiresAt   DateTime @db.Timestamptz(3)
+
+  @@index([expiresAt])
+}

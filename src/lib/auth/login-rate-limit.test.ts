@@ -1,50 +1,75 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/db";
 import {
-  checkLoginRateLimit,
   clearLoginFailures,
   getLoginRateLimitKey,
-  recordLoginFailure,
-  resetLoginRateLimiterForTests,
+  reserveLoginAttempt,
 } from "@/lib/auth/login-rate-limit";
 
-describe("login rate limiter", () => {
-  beforeEach(() => resetLoginRateLimiterForTests());
+const touched = new Set<string>();
+function identifier() {
+  const email = randomUUID() + "@test.invalid";
+  touched.add(getLoginRateLimitKey(email));
+  return email;
+}
 
-  it("blocks after five failures inside the 15-minute window", () => {
-    const key = getLoginRateLimitKey("OWNER@EXAMPLE.COM", "127.0.0.1");
-    const now = 1_000_000;
-
-    for (let i = 0; i < 5; i += 1) {
-      expect(checkLoginRateLimit(key, now).allowed).toBe(true);
-      recordLoginFailure(key, now);
-    }
-
-    expect(checkLoginRateLimit(key, now).allowed).toBe(false);
-    expect(checkLoginRateLimit(key, now).retryAfterSeconds).toBeGreaterThan(0);
+describe("shared login budget", () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await prisma.loginThrottle.deleteMany({ where: { id: { in: [...touched] } } });
+    touched.clear();
   });
 
-  it("clears failures after successful authentication", () => {
-    const key = getLoginRateLimitKey("owner@example.com", "127.0.0.1");
-
-    for (let i = 0; i < 5; i += 1) recordLoginFailure(key, 10_000);
-    expect(checkLoginRateLimit(key, 10_000).allowed).toBe(false);
-
-    clearLoginFailures(key);
-    expect(checkLoginRateLimit(key, 10_000).allowed).toBe(true);
+  it("uses opaque normalized identifiers independent of IP headers", () => {
+    const email = identifier();
+    const id = getLoginRateLimitKey(email);
+    expect(id).toMatch(/^[a-f0-9]{64}$/);
+    expect(getLoginRateLimitKey(" " + email.toUpperCase() + " ")).toBe(id);
+    expect(getLoginRateLimitKey(identifier())).not.toBe(id);
   });
 
-  it("expires the failure window", () => {
-    const key = getLoginRateLimitKey("owner@example.com", "127.0.0.1");
-
-    for (let i = 0; i < 5; i += 1) recordLoginFailure(key, 20_000);
-    expect(checkLoginRateLimit(key, 20_000).allowed).toBe(false);
-    expect(checkLoginRateLimit(key, 20_000 + 15 * 60 * 1000 + 1).allowed).toBe(true);
+  it("admits at most five concurrent checks, with no extension on denial", async () => {
+    const email = identifier();
+    const results = await Promise.all(Array.from({ length: 16 }, () => reserveLoginAttempt(email)));
+    expect(results.filter(Boolean)).toHaveLength(5);
+    const where = { id: getLoginRateLimitKey(email) };
+    const row = await prisma.loginThrottle.findUniqueOrThrow({ where });
+    expect(row.attempts).toBe(5);
+    expect(await reserveLoginAttempt(email.toUpperCase())).toBeNull();
+    expect(await prisma.loginThrottle.findUnique({ where })).toEqual(row);
+    expect(await reserveLoginAttempt(identifier())).not.toBeNull();
   });
 
-  it("does not let a caller rotate the bucket with forwarded IP headers", () => {
-    const key = getLoginRateLimitKey("OWNER@EXAMPLE.COM", "198.51.100.1");
-    for (let i = 0; i < 5; i += 1) recordLoginFailure(key, 30_000);
-    const rotated = getLoginRateLimitKey("owner@example.com", "203.0.113.50");
-    expect(checkLoginRateLimit(rotated, 30_000).allowed).toBe(false);
+  it("resets on success without erasing newer reservations", async () => {
+    const email = identifier();
+    const first = await reserveLoginAttempt(email);
+    const second = await reserveLoginAttempt(email);
+    if (!first || !second) throw new Error("Expected reservations");
+    await clearLoginFailures(first);
+    const where = { id: first.id };
+    expect((await prisma.loginThrottle.findUniqueOrThrow({ where })).attempts).toBe(2);
+    await clearLoginFailures(second);
+    expect(await prisma.loginThrottle.findUnique({ where })).toBeNull();
+  });
+
+  it("expires on database time and cleans stale rows", async () => {
+    const email = identifier();
+    const other = identifier();
+    for (let i = 0; i < 5; i++) await reserveLoginAttempt(email);
+    await reserveLoginAttempt(other);
+    await prisma.loginThrottle.updateMany({
+      where: { id: { in: [...touched] } },
+      data: { expiresAt: new Date(0) },
+    });
+    const fresh = await reserveLoginAttempt(email);
+    if (!fresh) throw new Error("Expected a new window");
+    expect((await prisma.loginThrottle.findUniqueOrThrow({ where: { id: fresh.id } })).attempts).toBe(1);
+    expect(await prisma.loginThrottle.findUnique({ where: { id: getLoginRateLimitKey(other) } })).toBeNull();
+  });
+
+  it("does not issue a reservation when storage fails", async () => {
+    vi.spyOn(prisma, "$queryRaw").mockRejectedValueOnce(new Error("offline"));
+    await expect(reserveLoginAttempt(identifier())).rejects.toThrow("offline");
   });
 });
