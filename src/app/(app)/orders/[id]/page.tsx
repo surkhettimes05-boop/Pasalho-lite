@@ -16,6 +16,7 @@ import { getCustomerOrderById } from "@/modules/orders/order.service";
 const errors: Record<string, string> = {
   ORDER_NOT_FOUND: "Order not found.",
   INVALID_STATE_TRANSITION: "That order state transition is not allowed.",
+  CASH_MISMATCH: "The counted cash must equal the COD total. The payment remains pending.",
   INSUFFICIENT_STOCK: "Store available stock is insufficient to confirm this order.",
   RESERVATION_INTEGRITY_ERROR: "The order reservation no longer reconciles correctly.",
   PAYMENT_INTEGRITY_ERROR: "The COD payment is not in the expected state.",
@@ -61,8 +62,9 @@ export default async function OrderDetailPage({
     .reduce((sum, reservation) => sum + Number(reservation.quantity), 0);
 
   const whatsappDigits = order.customer.phoneNormalized.replace(/\D/g, "");
+  const reference = order.createIdempotencyKey.startsWith("whatsapp:") ? order.createIdempotencyKey.slice(9) : "";
   const whatsappText = encodeURIComponent(
-    `Pasalho order ${order.orderNumber}: status ${order.status}, total ${money(order.total)}.`,
+    `Pasalho ${reference ? reference + " · " : ""}order ${order.orderNumber}: status ${order.status}, total ${money(order.total)}.`,
   );
   const whatsappHref = `https://wa.me/${whatsappDigits}?text=${whatsappText}`;
 
@@ -77,6 +79,7 @@ export default async function OrderDetailPage({
           </p>
         </div>
         <div className="receipt-actions">
+          {reference && <strong>{reference}</strong>}
           <a className="secondary-light-button" href={whatsappHref} target="_blank" rel="noreferrer">
             Open WhatsApp
           </a>
@@ -225,6 +228,9 @@ export default async function OrderDetailPage({
             <form action={deliverCustomerOrderAction}>
               <input type="hidden" name="orderId" value={order.id} />
               <input type="hidden" name="idempotencyKey" value={randomUUID()} />
+              <label>Cash received (NPR)
+                <input name="cashReceived" type="number" min="0" step="0.01" required inputMode="decimal" />
+              </label>
               <button className="primary-button" type="submit">Delivered + COD collected</button>
             </form>
           ) : null}

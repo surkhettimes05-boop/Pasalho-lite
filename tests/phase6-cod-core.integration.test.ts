@@ -156,6 +156,18 @@ describe("Phase 6 COD core lifecycle", () => {
     expect(payment.collectedAt).toBeNull();
   });
 
+  it("deduplicates a reviewed WhatsApp request across fresh staff forms", async () => {
+    const { orderKey } = await import("@/modules/orders/whatsapp");
+    const request = "WA-261225-ABCDEF0123456789";
+    const details = {customerId, addressText: "Test street", deliveryCharge: "0", notes: "",
+      items: [{productId, quantity: "1"}]};
+    const first = await createCustomerOrder(cashier, {...details, idempotencyKey: orderKey(request,"one")});
+    const second = await createCustomerOrder(cashier, {...details, idempotencyKey: orderKey(request,"two")});
+    expect(first.id).toBe(second.id);
+    await expect(createCustomerOrder(cashier, {...details, deliveryCharge: "30",
+      idempotencyKey: orderKey(request,"three")})).rejects.toMatchObject({code:"IDEMPOTENCY_CONFLICT"});
+  });
+
   it("CONFIRMED reserves 2 without physical deduction", async () => {
     const order = await confirmCustomerOrder(cashier, orderId, {
       idempotencyKey: `p6-core-confirm-${suffix}`,
@@ -221,7 +233,11 @@ describe("Phase 6 COD core lifecycle", () => {
       where: { referenceType: "CUSTOMER_ORDER", referenceId: orderId },
     });
 
+    await expect(deliverCustomerOrder(cashier, orderId, {
+      idempotencyKey: key, cashReceived: "549.99",
+    })).rejects.toMatchObject({ code: "CASH_MISMATCH" });
     const order = await deliverCustomerOrder(cashier, orderId, {
+      cashReceived: "550.00",
       idempotencyKey: key,
     });
     expect(order.status).toBe(CustomerOrderStatus.DELIVERED);
