@@ -668,7 +668,7 @@ export async function dispatchCustomerOrder(
 export async function deliverCustomerOrder(
   actor: SessionUser,
   orderId: string,
-  input: OrderCommandInput,
+  input: OrderCommandInput & { cashReceived?: string },
 ) {
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const parsed = orderCommandSchema.parse(input);
@@ -719,6 +719,11 @@ export async function deliverCustomerOrder(
           );
         }
 
+        if (input.cashReceived !== undefined &&
+            (!/^\d{1,12}(?:\.\d{1,2})?$/.test(input.cashReceived) ||
+             !payment.amount.equals(input.cashReceived) || !order.total.equals(input.cashReceived))) {
+          throw new BusinessError("CASH_MISMATCH", "Count the full COD amount before marking the order paid.");
+        }
         const now = new Date();
 
         await tx.payment.update({

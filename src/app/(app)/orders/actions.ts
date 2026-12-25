@@ -1,5 +1,6 @@
 "use server";
 
+import { orderKey, requestPattern } from "@/modules/orders/whatsapp";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
@@ -100,6 +101,9 @@ export async function createCustomerForOrderAction(input: {
 
 export async function createCustomerOrderAction(formData: FormData) {
   const user = await requireCurrentUser();
+  const reference = value(formData, "requestReference").trim().toUpperCase();
+  if (reference && (!requestPattern.test(reference) || value(formData, "reviewed") !== "on" ||
+      !value(formData, "deliveryCharge").trim())) redirect("/orders?error=INVALID_ORDER_INPUT");
   const lineCount = Number(value(formData, "lineCount"));
 
   if (!Number.isInteger(lineCount) || lineCount < 1 || lineCount > 100) {
@@ -119,7 +123,7 @@ export async function createCustomerOrderAction(formData: FormData) {
       addressText: value(formData, "addressText"),
       deliveryCharge: value(formData, "deliveryCharge") || "0",
       notes: value(formData, "notes"),
-      idempotencyKey: value(formData, "idempotencyKey"),
+      idempotencyKey: orderKey(reference, value(formData, "idempotencyKey")),
       items,
     });
     orderId = order.id;
@@ -172,7 +176,9 @@ export async function dispatchCustomerOrderAction(formData: FormData) {
 }
 
 export async function deliverCustomerOrderAction(formData: FormData) {
-  return runCommand(formData, deliverCustomerOrder, "delivered");
+  return runCommand(formData, (user, orderId, command) => deliverCustomerOrder(user, orderId, {
+    ...command, cashReceived: value(formData, "cashReceived").trim(),
+  }), "delivered");
 }
 
 export async function cancelCustomerOrderAction(formData: FormData) {

@@ -104,6 +104,8 @@ export default async function OrdersPage({
                       <Link className="text-link" href={`/orders/${order.id}`}>
                         {order.orderNumber}
                       </Link>
+                      {order.createIdempotencyKey.startsWith("whatsapp:") &&
+                        <small>{order.createIdempotencyKey.slice(9)}</small>}
                     </td>
                     <td>{formatNepalDateTime(order.createdAt)}</td>
                     <td>
