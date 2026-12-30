@@ -27,6 +27,14 @@ import {
 
 type SheetCell = string | number | boolean | Date | null | undefined;
 type ProductField =
+  | "brand"
+  | "parentCategory"
+  | "variantGroup"
+  | "taxClass"
+  | "shelf"
+  | "leadDays"
+  | "reorderQty"
+
   | "sku"
   | "barcode"
   | "name"
@@ -41,6 +49,14 @@ type ProductField =
 
 const HEADER_ALIASES: Record<string, ProductField> = {
   sku: "sku",
+  brand: "brand",
+  parentcategory: "parentCategory",
+  variantgroup: "variantGroup",
+  taxclass: "taxClass",
+  shelf: "shelf",
+  leaddays: "leadDays",
+  reorderqty: "reorderQty",
+
   barcode: "barcode",
   productname: "name",
   name: "name",
@@ -200,6 +216,14 @@ function rowFromCells(
   if (active.error) errors.push(active.error);
 
   const candidate = {
+    brand: cellText(rowCell(source, map, "brand")),
+    parentCategory: cellText(rowCell(source, map, "parentCategory")),
+    variantGroup: cellText(rowCell(source, map, "variantGroup")),
+    taxClass: cellText(rowCell(source, map, "taxClass")),
+    shelf: cellText(rowCell(source, map, "shelf")),
+    leadDays: cellText(rowCell(source, map, "leadDays")),
+    reorderQty: cellText(rowCell(source, map, "reorderQty")),
+
     sku: cellText(rowCell(source, map, "sku")),
     barcode: cellText(barcodeCell),
     name: cellText(rowCell(source, map, "name")),
@@ -213,6 +237,13 @@ function rowFromCells(
     active: active.value,
   };
 
+  for(const field of ["brand","parentCategory","variantGroup","taxClass","shelf"] as const){
+    if(candidate[field].length>80) errors.push(field+" exceeds 80 characters.");
+  }
+  if(candidate.leadDays && (!/^\d{1,3}$/.test(candidate.leadDays) || Number(candidate.leadDays)>365))
+    errors.push("Lead days must be a whole number between 0 and 365.");
+  if(candidate.reorderQty && !/^\d{1,10}(\.\d{1,3})?$/.test(candidate.reorderQty))
+    errors.push("Reorder quantity must be nonnegative with up to three decimals.");
   const parsed = productInputSchema.safeParse(candidate);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
@@ -275,12 +306,15 @@ async function addDatabaseDuplicates(
     select: { sku: true, barcode: true },
   });
 
+  const aliases=new Set((await client.packCode.findMany({where:{code:{in:[...skus,...barcodes.map(b=>b.toUpperCase())]}}})).map(p=>p.code));
   const existingSkus = new Set(existing.map((item) => item.sku));
   const existingBarcodes = new Set(
     existing.map((item) => item.barcode).filter((value): value is string => Boolean(value)),
   );
 
   for (const row of rows) {
+    if(aliases.has(row.sku.trim().toUpperCase()) || aliases.has(row.barcode.trim().toUpperCase()))
+      row.errors.push("Code already assigned to a pack.");
     if (existingSkus.has(row.sku.trim().toUpperCase())) {
       row.errors.push("SKU already exists in Pasalho.");
     }
@@ -411,7 +445,7 @@ export async function commitBulkProductImport(
 
   const rows = preview.rows;
   const data = rows.map((row) =>
-    normalizeProductInput({
+    ({...normalizeProductInput({
       sku: row.sku,
       barcode: row.barcode,
       name: row.name,
@@ -423,7 +457,8 @@ export async function commitBulkProductImport(
       warehouseMinStock: row.warehouseMinStock,
       storeMinStock: row.storeMinStock,
       active: row.active,
-    }),
+    }),brand:row.brand||null,parentCategory:row.parentCategory||null,variantGroup:row.variantGroup||null,
+    taxClass:row.taxClass||null,shelf:row.shelf||null,leadDays:Number(row.leadDays||7),reorderQty:row.reorderQty||"0"}),
   );
 
   try {

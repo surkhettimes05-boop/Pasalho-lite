@@ -96,7 +96,7 @@ export default async function ReportsPage({
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>SKU</th><th>Lot</th><th>Supplier</th><th>Units</th><th>Expiry</th><th>Action window</th></tr></thead>
           <tbody>{owner.lots.map((l,i)=><tr key={i}>
-            <td>{l.sku}</td><td>{l.code}</td><td>{l.supplier ?? "—"}</td>
+            <td><Link href={"/stock-control?sku="+encodeURIComponent(l.sku)}>{l.sku}</Link></td><td>{l.code}</td><td>{l.supplier ?? "—"}</td>
             <td>{l.units}</td><td>{l.expiry ?? "—"}</td><td>{l.state}</td>
           </tr>)}</tbody>
         </table></div>

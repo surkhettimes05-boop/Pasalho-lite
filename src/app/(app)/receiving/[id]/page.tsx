@@ -1,3 +1,4 @@
+import { submitControl } from "@/app/(app)/stock-control/actions";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ export default async function ReceiptDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ success?: string }>;
+  searchParams: Promise<{ success?: string; saved?:string;error?:string }>;
 }) {
   const actor = await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
   const { id } = await params;
@@ -54,7 +55,10 @@ export default async function ReceiptDetailPage({
   );
   const payments = actor.role === Role.OWNER_ADMIN && receipt.dueOn
     ? await prisma.supplierSettlement.findMany({where:{receiptId:id},orderBy:{createdAt:"asc"}}) : [];
-  const due = payments.reduce((value,p)=>value.sub(p.amount),totalCost);
+  const credits=await prisma.supplierCredit.findMany({where:{receiptId:id}});
+  const movements=await prisma.inventoryMovement.findMany({where:{referenceId:id,type:"PURCHASE_RECEIPT"},select:{id:true}});
+  const lots=await prisma.stockLot.findMany({where:{movementId:{in:movements.map(m=>m.id)}}});
+  const due = credits.reduce((v,c)=>v.sub(c.amount),payments.reduce((value,p)=>value.sub(p.amount),totalCost));
 
   return (
     <div className="page-stack narrow-page">
@@ -70,6 +74,25 @@ export default async function ReceiptDetailPage({
           Back to receiving
         </Link>
       </header>
+      {query.error && <p role="alert">{query.error}</p>}
+      {query.saved && <p role="status">Stock removed and supplier credit posted.</p>}
+      {actor.role===Role.OWNER_ADMIN && receipt.status==="POSTED" && receipt.supplierId && <details className="panel">
+        <summary>Supplier returns · {credits.length} credits</summary>
+        <p>Return physical goods from this receipt. The credit uses discounted cost across paid and free units. Freight is excluded. No cash changes hands.</p>
+        {receipt.items.map(item=>{
+          const options=lots.filter(l=>l.productId===item.productId);
+          return <form key={item.id} action={submitControl} className="form-grid">
+            <input type="hidden" name="op" value="return"/><input type="hidden" name="id" value={randomUUID()}/>
+            <input type="hidden" name="receipt" value={id}/><input type="hidden" name="itemId" value={item.id}/>
+            <label>{item.product.sku} · Return units<input name="quantity" required inputMode="decimal"/></label>
+            {options.length>0 && <label>Original lot<select name="lotId" required>
+              {options.map(l=><option key={l.id} value={l.id}>{l.code} · {l.remaining.toString()} left</option>)}
+            </select></label>}
+            <label>Credit note reference<input name="reference" required/></label><button>Post supplier return</button>
+          </form>;
+        })}
+        {credits.map(c=><p key={c.id}>{c.reference} · {receipt.items.find(i=>i.id===c.itemId)?.product.sku} × {c.quantity.toString()} · Rs {c.amount.toFixed(2)}</p>)}
+      </details>}
       {receipt.dueOn && actor.role === Role.OWNER_ADMIN && <section className="panel">
         <h3>Supplier balance · Rs {due.toFixed(2)}</h3>
         <p>Due {receipt.dueOn.toISOString().slice(0,10)}</p>
@@ -149,10 +172,18 @@ export default async function ReceiptDetailPage({
                   <td>{item.product.name}</td>
                   <td>
                     {item.quantity.toString()} + {item.freeQuantity.toString()} {item.product.unit}
-                    {item.lotCode && <small> · {item.lotCode} · {item.expiresOn?.toISOString().slice(0, 10)}</small>}
+                    {lots.filter(l=>l.productId===item.productId).map(l=><small key={l.id}> · {l.code} · {l.expiresOn?.toISOString().slice(0,10)} · {l.remaining.toString()} left</small>)}
+                    {Array.isArray(item.lots) && item.lots.map((entry,index)=>{
+                      if(!entry || typeof entry!=="object" || Array.isArray(entry))return null;
+                      return <small key={index}> · Received {String(entry.code)} × {String(entry.quantity)}</small>;
+                    })}
+                    {item.orderId && <small> · PO {item.orderId}</small>}
                   </td>
                   <td>Rs {item.unitCost.toFixed(2)}</td>
-                  <td>Rs {item.lineTotal.toFixed(2)}</td>
+                  <td>Rs {item.lineTotal.toFixed(2)}
+                    {item.discount.gt(0) && <small> · discount {item.discount.toFixed(2)}</small>}
+                    {item.freightShare.gt(0) && <small> · freight {item.freightShare.toFixed(2)}</small>}
+                  </td>
                 </tr>
               ))}
             </tbody>

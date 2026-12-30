@@ -147,6 +147,41 @@ try {
   await page.reload();
   await check(page.getByRole("row", { name: new RegExp(creatorCode) })).toContainText("9.00");
   console.log("BROWSER MEMBER E2E PASS: Chromium owner login, creator, verified member, NPR 900 price, sale and NPR 9 commission.");
+  const {createSupplier}=await import("../src/modules/receiving/supplier.service.ts");
+  const supplier=await createSupplier(owner,{name:"Stock "+suffix,phone:"",notes:""});
+  const stock=await createProduct(owner,{sku:"BATCH-"+suffix,barcode:"",name:"Lot test",category:"Test",
+    unit:"pcs",costPrice:"10",sellingPrice:"20",mrp:"25",warehouseMinStock:"0",storeMinStock:"0",active:true});
+  await page.goto("/stock-control?sku="+stock.sku+"&supplier="+supplier.id);
+  await page.getByLabel("Order units from").fill("12");
+  await page.getByRole("button",{name:"Create purchase order"}).click();
+  await check(page.getByText("Saved and recorded in the audit log.")).toBeVisible();
+  await page.goto("/receiving");
+  await page.locator('select[name=supplierId]').selectOption(supplier.id);
+  await page.locator('input[name=supplierReference]').fill("INV-"+suffix);
+  await page.getByPlaceholder("Type or scan SKU / barcode").fill(stock.sku);
+  await page.locator('input[name=quantity_0]').fill("10");
+  await page.getByText("Order, discounts, bonus units and lots").click();
+  await page.locator('select[name=orderId_0]').selectOption({index:1});
+  await page.locator('textarea[name=lots_0]').fill("ONE, 2035-01-01, 4\nTWO, 2036-01-01, 6");
+  await page.getByRole("button",{name:"Post receipt"}).click();
+  await check(page.getByText("Received ONE",{exact:false})).toBeVisible();
+  await page.getByText("Supplier returns ·",{exact:false}).click();
+  await page.locator('input[name=quantity]').fill("1");
+  await page.locator('input[name=reference]').fill("CN-"+suffix);
+  await page.getByRole("button",{name:"Post supplier return"}).click();
+  await check(page.getByText("Stock removed and supplier credit posted.")).toBeVisible();
+  await page.goto("/stock-control?sku="+stock.sku);
+  await page.getByText("Catalogue and reorder settings").click();
+  await page.getByLabel("Barcode",{exact:true}).fill("BOX"+suffix);
+  await page.getByLabel("Pack name").fill("Box");
+  await page.getByLabel("Stock units per scan").fill("6");
+  await page.getByRole("button",{name:"Add barcode"}).click();
+  await check(page.getByText("Saved and recorded in the audit log.")).toBeVisible();
+  await page.goto("/pos");
+  await page.getByLabel("Scan barcode or search products").fill("BOX"+suffix);
+  await page.getByLabel("Scan barcode or search products").press("Enter");
+  await check(page.locator('[name=quantity_0]')).toHaveValue("6");
+  console.log("Stock control browser rehearsal passed");
 } finally {
   if (browser) await browser.close();
   if (app) {

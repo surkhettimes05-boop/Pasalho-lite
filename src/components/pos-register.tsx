@@ -10,6 +10,7 @@ type PosProduct = {
   id: string;
   sku: string;
   barcode: string | null;
+  packs?: {code:string; label:string; units:string}[];
   name: string;
   unit: string;
   available: string;
@@ -291,7 +292,10 @@ export function PosRegister({
   }
 
   function addProduct(product: PosProduct) {
-    if (Number(product.available) <= 0) {
+    const pack=product.packs?.find(p=>p.code===query.trim().toUpperCase());
+    const units=pack?.units??"1";
+    if (Number(product.available) < Number(units)) {
+      setPricingMessage("Insufficient stock for this pack.");
       return;
     }
 
@@ -303,13 +307,13 @@ export function PosRegister({
           line.productId === product.id
             ? {
                 ...line,
-                quantity: String(Number(line.quantity || 0) + 1),
+                quantity: String(Math.round((Number(line.quantity || 0) + Number(units))*1000)/1000),
               }
             : line,
         );
       }
 
-      return [...current, { productId: product.id, quantity: "1" }];
+      return [...current, { productId: product.id, quantity: units }];
     });
     setPricingQuote(null);
     setPricingBusy(false);
@@ -416,6 +420,7 @@ export function PosRegister({
                   <strong>{product.name}</strong>
                   <small>
                     {product.sku}
+                    {product.packs?.filter(p=>p.code===query.trim().toUpperCase()).map(p=><strong key={p.code}>{p.label} × {p.units} · </strong>)}
                     {product.barcode ? ` · ${product.barcode}` : ""}
                   </small>
                 </span>

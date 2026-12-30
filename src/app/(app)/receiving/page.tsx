@@ -14,8 +14,11 @@ import { formatNepalDateTime } from "@/lib/time";
 import { getReceiptPage } from "@/modules/receiving/receipt.service";
 
 const errors: Record<string, string> = {
+  DUPLICATE_INVOICE:"This supplier invoice is already posted.",
+  COUNT_ACTIVE:"Complete the stock count before changing lot tracking.",
+  PO_MISMATCH:"Check the purchase order, SKU, supplier and outstanding quantity.",
   INVOICE_REQUIRED: "Enter an invoice reference for credit purchases.",
-  LOT_REQUIRED: "Enter a lot and future expiry together. Start tracking only with zero units on hand.",
+  LOT_REQUIRED:"Use distinct lot codes with future expiry. Lot quantities must include free units. Start at zero stock.",
   SUPPLIER_NOT_FOUND: "Select an active supplier.",
   STORE_NOT_FOUND: "The store is unavailable.",
   PRODUCT_NOT_AVAILABLE:
@@ -53,7 +56,7 @@ export default async function ReceivingPage({
   const params = await searchParams;
   const currentPage = pageNumber(params.page);
 
-  const [suppliers, products, history] = await Promise.all([
+  const [suppliers, products, history, orders] = await Promise.all([
     prisma.supplier.findMany({
       where: { active: true },
       orderBy: { name: "asc" },
@@ -75,6 +78,7 @@ export default async function ReceivingPage({
       },
     }),
     getReceiptPage(currentPage, 30),
+    prisma.purchaseOrder.findMany({where:{closed:false},orderBy:{createdAt:"asc"}}),
   ]);
 
   return (
@@ -90,6 +94,7 @@ export default async function ReceivingPage({
         </div>
         <span className="status-badge">{history.total} receipts</span>
       </header>
+      <Link className="text-link" href="/stock-control">Purchase orders, counts and supplier statements →</Link>
       {payables.length > 0 && <details className="panel">
         <summary>Open supplier credit invoices ({payables.length})</summary>
         {payables.map(p=><p key={p.id}><Link href={`/receiving/${p.id}`}>{p.name} · {p.invoice}</Link>
@@ -165,6 +170,8 @@ export default async function ReceivingPage({
         ) : (
           <ReceiveStockForm allowCredit={actor.role === Role.OWNER_ADMIN}
             suppliers={suppliers}
+            orders={orders.map(o=>({id:o.id,productId:o.productId,supplierId:o.supplierId,
+              remaining:o.quantity.sub(o.received).toString(),cost:o.unitCost.toFixed(2)}))}
             products={products.map((product) => ({
               ...product,
               costPrice: product.costPrice.toFixed(2),

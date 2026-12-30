@@ -7,7 +7,7 @@ import {
   Role,
 } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
-import { allocateLots } from "./lots";
+import { allocateLots, eligibleLots } from "./lots";
 import { assertRole } from "@/lib/auth/authorization";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
@@ -410,6 +410,7 @@ export async function recordPhysicalInventoryMovement(
     type: InventoryMovementType;
     quantityDelta: Prisma.Decimal;
     incomingUnitCost?: Prisma.Decimal | null;
+    selectedLot?:string|null;
     referenceType: string;
     referenceId: string;
     idempotencyKey: string;
@@ -471,7 +472,15 @@ export async function recordPhysicalInventoryMovement(
     const product = await tx.product.findUniqueOrThrow({ where: { id: input.productId }, select: { trackLots: true } });
     if (product.trackLots) {
       const stock = { productId: input.productId, locationId: input.locationId };
-      if (input.quantityDelta.lt(0)) {
+      if(input.selectedLot){
+        const lot=await tx.stockLot.findFirst({where:{...stock,id:input.selectedLot}});
+        if(!lot || lot.remaining.add(input.quantityDelta).lt(0)) throw new BusinessError("LOT_UNAVAILABLE","Check the selected lot.");
+        await tx.stockLot.update({where:{id:lot.id},data:{remaining:{increment:input.quantityDelta}}});
+        if(input.quantityDelta.lt(0)){
+          await tx.lotUse.create({data:{movementId:movement.id,lotId:lot.id,quantity:input.quantityDelta.abs()}});
+          await eligibleLots(tx,stock,currentReserved);
+        }
+      }else if (input.quantityDelta.lt(0)) {
         await allocateLots(tx, stock, movement.id, input.quantityDelta.abs(), currentReserved);
       } else {
         await tx.stockLot.create({ data: { ...stock, movementId: movement.id,

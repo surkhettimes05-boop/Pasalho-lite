@@ -3,6 +3,7 @@ export type PosSearchProduct = {
   sku: string;
   name: string;
   barcode: string | null;
+  packs?: {code:string; label:string; units:string}[];
 };
 
 function normalized(value: string) {
@@ -22,6 +23,7 @@ export function createPosProductSearchIndex<T extends PosSearchProduct>(products
   };
   for (const product of products) {
     addExactCode(product.sku, product);
+    for(const pack of product.packs??[]) addExactCode(pack.code,product);
     if (product.barcode) addExactCode(product.barcode, product);
   }
 
@@ -34,6 +36,7 @@ export function createPosProductSearchIndex<T extends PosSearchProduct>(products
       const query = normalized(value);
       if (!query) return products.slice(0, limit);
       return products.filter((product) =>
+        product.packs?.some(pack=>normalized(pack.code)===query) ||
         normalized(product.sku).includes(query) ||
         normalized(product.name).includes(query) ||
         normalized(product.barcode ?? "").includes(query),

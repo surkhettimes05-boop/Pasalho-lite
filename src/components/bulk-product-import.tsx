@@ -9,8 +9,8 @@ import {
 import type { BulkProductPreview } from "@/modules/products/bulk-import.schemas";
 
 const TEMPLATE = [
-  "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Store Minimum,Active",
-  "COKE-250,8901764012345,Coca-Cola 250 ml,Beverages,pcs,90,120,120,10,true",
+  "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Store Minimum,Active,Brand,Parent Category,Variant Group,Tax Class,Shelf,Lead Days,Reorder Qty",
+  "COKE-250,8901764012345,Coca-Cola 250 ml,Beverages,pcs,90,120,120,10,true,Coca-Cola,Drinks,Cola,,A3,7,24",
 ].join("\n");
 
 function newBatchKey() {
@@ -202,7 +202,10 @@ export function BulkProductImport() {
                     <td><strong>{row.sku || "—"}</strong></td>
                     <td>{row.barcode || "—"}</td>
                     <td>{row.name || "—"}</td>
-                    <td>{row.category || "—"}</td>
+                    <td>{[row.parentCategory,row.category].filter(Boolean).join(" / ")}
+                      <small>{[row.brand,row.variantGroup,row.taxClass,row.shelf].filter(Boolean).join(" · ")}</small>
+                      {(row.leadDays||row.reorderQty) && <small>Lead {row.leadDays||7} days · Reorder {row.reorderQty||0}</small>}
+                    </td>
                     <td>{row.unit || "—"}</td>
                     <td>{row.costPrice || "—"}</td>
                     <td>{row.sellingPrice || "—"}</td>

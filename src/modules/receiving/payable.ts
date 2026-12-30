@@ -38,7 +38,8 @@ export async function settleReceipt(actor: SessionUser, input: unknown) {
         }
         const total=receipt.items.reduce((sum,i)=>sum.add(i.lineTotal),new Prisma.Decimal(0));
         const paid=await tx.supplierSettlement.aggregate({where:{receiptId:receipt.id},_sum:{amount:true}});
-        if(amount.add(paid._sum.amount ?? 0).gt(total)) {
+        const credits=await tx.supplierCredit.aggregate({where:{receiptId:receipt.id},_sum:{amount:true}});
+        if(amount.add(paid._sum.amount ?? 0).add(credits._sum.amount??0).gt(total)) {
           throw new BusinessError("OVERPAYMENT","Amount exceeds remaining payable.");
         }
         const store=await tx.location.findUniqueOrThrow({where:{code:"STORE_MAIN"}});
@@ -74,6 +75,7 @@ export async function outstanding(role:Role) {
     WITH accounts AS (
       SELECT r.id, s.name, r."supplierReference" AS invoice, r."dueOn" AS due,
         (SELECT sum(i."lineTotal") FROM "PurchaseReceiptItem" i WHERE i."purchaseReceiptId"=r.id)
+        - coalesce((SELECT sum(c.amount) FROM "SupplierCredit" c WHERE c."receiptId"=r.id),0)
         - coalesce((SELECT sum(p.amount) FROM "SupplierSettlement" p WHERE p."receiptId"=r.id),0) AS balance
       FROM "PurchaseReceipt" r JOIN "Supplier" s ON r."supplierId"=s.id
       WHERE r."dueOn" IS NOT NULL AND r.status='POSTED'

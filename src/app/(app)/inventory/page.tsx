@@ -94,6 +94,7 @@ export default async function InventoryPage({
           {inventoryPage.totalProducts} products
         </span>
       </header>
+      {user.role!==Role.CASHIER_STORE && <Link className="text-link" href="/stock-control">Stock counts, pack codes and replenishment →</Link>}
 
       {params.error ? (
         <p className="error-message" role="alert">

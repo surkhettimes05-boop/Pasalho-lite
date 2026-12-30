@@ -9,6 +9,14 @@ export const bulkProductCommitSchema = z.object({
 
 export type BulkProductPreviewRow = {
   rowNumber: number;
+  brand: string;
+  parentCategory: string;
+  variantGroup: string;
+  taxClass: string;
+  shelf: string;
+  leadDays: string;
+  reorderQty: string;
+
   sku: string;
   barcode: string;
   name: string;

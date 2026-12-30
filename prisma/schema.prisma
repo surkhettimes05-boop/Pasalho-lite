@@ -219,6 +219,14 @@ model Location {
 }
 
 model Product {
+  brand String?
+  parentCategory String?
+  variantGroup String?
+  shelf String?
+  taxClass String?
+  reorderQty Decimal @default(0) @db.Decimal(14,3)
+  leadDays Int @default(7)
+  packs PackCode[]
   trackLots Boolean @default(false)
   id                   String                @id @default(uuid())
   sku                  String                @unique
@@ -287,6 +295,7 @@ model InventoryMovement {
 }
 
 model Supplier {
+  termDays Int @default(0)
   id        String            @id @default(uuid())
   name      String
   phone     String?
@@ -301,6 +310,9 @@ model Supplier {
 }
 
 model PurchaseReceipt {
+  useTerms Boolean @default(false)
+  verifiedInvoice Boolean @default(false)
+  freight Decimal @default(0) @db.Decimal(14,2)
   dueOn DateTime? @db.Date
   id                String                @id @default(uuid())
   receiptNumber     String                @unique
@@ -322,6 +334,10 @@ model PurchaseReceipt {
 }
 
 model PurchaseReceiptItem {
+  orderId String?
+  discount Decimal @default(0) @db.Decimal(14,2)
+  freightShare Decimal @default(0) @db.Decimal(14,2)
+  lots Json?
   freeQuantity Decimal @default(0) @db.Decimal(14, 3)
   lotCode String?
   expiresOn DateTime? @db.Date
@@ -857,7 +873,8 @@ model StockLot {
   id String @id @default(uuid())
   productId String
   locationId String
-  movementId String @unique
+  movementId String
+  @@index([movementId])
   code String
   expiresOn DateTime? @db.Date
   remaining Decimal @db.Decimal(14, 3)
@@ -902,4 +919,56 @@ model CashierShift {
   approvedBy String?
   approvedAt DateTime?
   @@index([storeId, day, startedAt])
+}
+
+model PackCode {
+  code String @id
+  productId String
+  product Product @relation(fields:[productId],references:[id],onDelete:Restrict)
+  label String
+  units Decimal @db.Decimal(14,3)
+  @@index([productId])
+}
+
+model PurchaseOrder {
+  id String @id
+  supplierId String
+  productId String
+  quantity Decimal @db.Decimal(14,3)
+  received Decimal @default(0) @db.Decimal(14,3)
+  unitCost Decimal @db.Decimal(12,2)
+  closed Boolean @default(false)
+  createdAt DateTime @default(now())
+  @@index([productId,closed])
+}
+
+model SupplierCredit {
+  id String @id
+  itemId String
+  receiptId String
+  lotId String?
+  reference String
+  quantity Decimal @db.Decimal(14,3)
+  amount Decimal @db.Decimal(14,2)
+  actorId String
+  createdAt DateTime @default(now())
+  @@unique([receiptId,reference,itemId])
+  @@index([itemId])
+}
+
+model StockCount {
+  id String @id
+  productId String
+  locationId String
+  lotId String?
+  cutoff DateTime @default(now())
+  baseline Decimal @db.Decimal(14,3)
+  threshold Decimal @db.Decimal(14,3)
+  counted Decimal? @db.Decimal(14,3)
+  recount Decimal? @db.Decimal(14,3)
+  countedBy String?
+  reason String?
+  approvedBy String?
+  approvedAt DateTime?
+  @@index([approvedAt])
 }

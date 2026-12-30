@@ -15,6 +15,9 @@ const receiptItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: quantityString,
   unitCost: moneyString,
+  orderId:z.string().uuid().optional(),
+  discount:moneyString.optional(),
+  lots:z.array(z.object({code:z.string().trim().min(1).max(60),expiresOn:z.iso.date(),quantity:quantityString})).min(1).max(100).optional(),
   freeQuantity: z.string().trim().regex(/^\d{1,10}(?:\.\d{1,3})?$/).optional(),
   lotCode: z.string().trim().min(1).max(60).optional(),
   expiresOn: z.iso.date().optional(),
@@ -23,6 +26,9 @@ const receiptItemSchema = z.object({
 export const postReceiptInputSchema = z
   .object({
     supplierId: z.string().uuid(),
+    verifiedInvoice:z.boolean().optional(),
+    useTerms:z.boolean().optional(),
+    freight:moneyString.optional(),
     dueOn: z.iso.date().optional(),
     supplierReference: z
       .string()

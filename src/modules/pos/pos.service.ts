@@ -545,6 +545,7 @@ export async function getPosCatalog() {
       name: "asc",
     },
     include: {
+      packs:true,
       stockBalances: {
         where: {
           locationId: store.id,
@@ -564,6 +565,7 @@ export async function getPosCatalog() {
       id: product.id,
       sku: product.sku,
       barcode: product.barcode,
+      packs:product.packs.map(p=>({code:p.code,label:p.label,units:p.units.toString()})),
       name: product.name,
       unit: product.unit,
       available: availableToSell(product, store.id, onHand, reserved).toString(),

@@ -56,6 +56,12 @@ export async function postReceiptAction(formData: FormData) {
     productId: value(formData, `productId_${index}`),
     quantity: value(formData, `quantity_${index}`),
     unitCost: value(formData, `unitCost_${index}`),
+    orderId:value(formData,`orderId_${index}`)||undefined,
+    discount:value(formData,`discount_${index}`)||undefined,
+    lots:value(formData,`lots_${index}`).trim()?value(formData,`lots_${index}`).trim().split(/\r?\n/).map(line=>{
+      const [code,expiresOn,quantity,...extra]=line.split(",").map(x=>x.trim());
+      return {code,expiresOn,quantity:extra.length?"":quantity};
+    }):undefined,
     freeQuantity: value(formData, `freeQuantity_${index}`) || undefined,
     lotCode: value(formData, `lotCode_${index}`) || undefined,
     expiresOn: value(formData, `expiresOn_${index}`) || undefined,
@@ -66,6 +72,8 @@ export async function postReceiptAction(formData: FormData) {
   try {
     const receipt = await postPurchaseReceipt(user, {
       supplierId: value(formData, "supplierId"),
+      verifiedInvoice:formData.has("verifiedInvoice"), useTerms:formData.has("useTerms"),
+      freight:value(formData,"freight")||undefined,
       dueOn: value(formData, "dueOn") || undefined,
       supplierReference: value(formData, "supplierReference"),
       notes: value(formData, "notes"),

@@ -58,6 +58,16 @@ beforeAll(async () => {
 });
 
 describe("bulk SKU import", () => {
+  it("validates optional stock fields per row and imports metadata",async()=>{
+    const makeFile=(days:string)=>new File([
+      "SKU,Name,Category,Unit,Cost Price,Selling Price,Store Minimum,Brand,Shelf,Lead Days,Reorder Qty\n"+
+      `PACK-${suffix},Item,Test,pcs,10,20,2,Local,A2,${days},24`
+    ],"stock.csv",{type:"text/csv"}) as unknown as globalThis.File;
+    expect((await previewBulkProductImport(owner,makeFile("366"))).invalidRows).toBe(1);
+    await commitBulkProductImport(owner,{file:makeFile("5"),idempotencyKey:"meta-"+suffix});
+    const item=await prisma.product.findUniqueOrThrow({where:{sku:("PACK-"+suffix).toUpperCase()}});
+    expect([item.brand,item.shelf,item.leadDays,item.reorderQty.toNumber()]).toEqual(["Local","A2",5,24]);
+  });
   it("accepts a store-only template without a warehouse column", async () => {
     const file = new File(
       [

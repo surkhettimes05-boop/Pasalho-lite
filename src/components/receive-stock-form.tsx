@@ -37,16 +37,19 @@ function addedLine(): ReceiptLine {
 export function ReceiveStockForm({
   allowCredit,
   suppliers,
+  orders,
   products,
   idempotencyKey,
   action,
 }: {
   allowCredit: boolean;
   suppliers: SupplierOption[];
+  orders: {id:string;productId:string;supplierId:string;remaining:string;cost:string}[];
   products: ProductOption[];
   idempotencyKey: string;
   action: (formData: FormData) => void | Promise<void>;
 }) {
+  const [supplierId,setSupplierId]=useState(suppliers.length===1?suppliers[0].id:"");
   const [lines, setLines] = useState<ReceiptLine[]>([
     {
       key: "initial-line",
@@ -117,7 +120,7 @@ export function ReceiveStockForm({
           <select
             name="supplierId"
             required
-            defaultValue={suppliers.length === 1 ? suppliers[0].id : ""}
+            value={supplierId} onChange={e=>setSupplierId(e.target.value)}
           >
             <option value="" disabled>
               Select supplier
@@ -138,6 +141,9 @@ export function ReceiveStockForm({
           />
         </label>
 
+        <label>Supplier freight (Rs)<input name="freight" inputMode="decimal" placeholder="0"/><small>Spread by discounted line value.</small></label>
+        <label><input type="checkbox" name="verifiedInvoice"/> Enforce unique supplier invoice</label>
+        {allowCredit && <label><input type="checkbox" name="useTerms"/> Credit using supplier terms</label>}
         {allowCredit && <label>Supplier credit due date (optional)
           <input name="dueOn" type="date" />
           <small>Enter only for a credit invoice. Leave blank for untracked purchases.</small>
@@ -221,11 +227,23 @@ export function ReceiveStockForm({
               </label>
 
               <details key={product?.id ?? "unselected"}>
-                <summary>Bonus units / lot</summary>
+                <summary>Order, discounts, bonus units and lots</summary>
+                <label>Purchase order<select key={supplierId} name={`orderId_${index}`} onChange={event=>{
+                  const order=orders.find(o=>o.id===event.target.value);
+                  if(order) updateLine(line.key,"unitCost",order.cost);
+                }}>
+                  <option value="">Direct receipt</option>
+                  {orders.filter(o=>o.supplierId===supplierId && o.productId===product?.id).map(o=>
+                    <option key={o.id} value={o.id}>{o.id.slice(0,8)} · {o.remaining} outstanding · Rs {o.cost}</option>)}
+                </select></label>
+                <label>Line discount (Rs)<input name={`discount_${index}`} inputMode="decimal" placeholder="0"/></label>
                 <label>Free units<input name={`freeQuantity_${index}`} inputMode="decimal" placeholder="0" /></label>
                 <label>Lot code<input name={`lotCode_${index}`} maxLength={60} /></label>
                 <label>Expiry<input type="date" name={`expiresOn_${index}`} /></label>
-                <small>Enter both lot fields to start expiry tracking at zero stock. One lot per SKU per receipt. Tracked products require online billing.</small>
+                <label>Multiple lots instead of the two fields above
+                  <textarea name={`lots_${index}`} placeholder={"LOT-A, 2030-03-01, 6\nLOT-B, 2030-05-01, 4"}/>
+                </label>
+                <small>Use one row per lot with code, expiry and units including free stock. Start tracking at zero stock. Tracked sales are online only.</small>
               </details>
               <button
                 className="link-button danger-link"
