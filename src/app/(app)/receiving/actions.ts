@@ -1,5 +1,6 @@
 "use server";
 
+import { settleReceipt } from "@/modules/receiving/payable";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
@@ -65,6 +66,7 @@ export async function postReceiptAction(formData: FormData) {
   try {
     const receipt = await postPurchaseReceipt(user, {
       supplierId: value(formData, "supplierId"),
+      dueOn: value(formData, "dueOn") || undefined,
       supplierReference: value(formData, "supplierReference"),
       notes: value(formData, "notes"),
       idempotencyKey: value(formData, "idempotencyKey"),
@@ -82,4 +84,18 @@ export async function postReceiptAction(formData: FormData) {
   revalidatePath("/inventory");
   revalidatePath("/inventory/movements");
   redirect(`/receiving/${receiptId}?success=posted`);
+}
+
+export async function paySupplierAction(data: FormData) {
+  const actor = await requireCurrentUser();
+  const id = value(data,"receiptId");
+  if(!/^[a-f0-9-]{36}$/i.test(id)) redirect("/receiving?error=INVALID_RECEIVING_INPUT");
+  try {
+    await settleReceipt(actor,Object.fromEntries(data));
+  } catch {
+    redirect(`/receiving/${id}?success=payment-failed`);
+  }
+  revalidatePath("/receiving");
+  revalidatePath("/daily-close");
+  redirect(`/receiving/${id}?success=payment`);
 }

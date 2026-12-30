@@ -300,6 +300,7 @@ model Supplier {
 }
 
 model PurchaseReceipt {
+  dueOn DateTime? @db.Date
   id                String                @id @default(uuid())
   receiptNumber     String                @unique
   supplierId        String?
@@ -867,4 +868,16 @@ model LotUse {
   quantity Decimal @db.Decimal(14, 3)
   @@id([lotId, movementId])
   @@index([movementId])
+}
+
+model SupplierSettlement {
+  id String @id @default(uuid())
+  receiptId String
+  amount Decimal @db.Decimal(14,2)
+  method String
+  reference String
+  actorId String
+  idempotencyKey String @unique
+  createdAt DateTime @default(now())
+  @@unique([receiptId, reference])
 }

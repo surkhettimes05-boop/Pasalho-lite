@@ -372,3 +372,28 @@ it("uses bonus stock for effective cost, consumes earliest expiry and blocks exp
   await expect(sell("expired")).rejects.toMatchObject({code:"LOT_UNAVAILABLE"});
   expect(await prisma.sale.count({where:{idempotencyKey:`lot-sale-${suffix}-expired`}})).toBe(0);
 });
+
+it("records supplier credit, rejects duplicate and excessive payments and posts cash exactly once", async () => {
+  const {settleReceipt,outstanding} = await import("@/modules/receiving/payable");
+  const receipt=await postPurchaseReceipt(owner,{
+    supplierId, supplierReference: "credit-"+suffix, notes:"", dueOn:"2030-01-01",
+    idempotencyKey:randomUUID(), items:[{productId,quantity:"2",unitCost:"50"}],
+  });
+  const payment={receiptId:receipt.id,reference:"test-bank-"+suffix,amount:"40",method:"BANK",idempotencyKey:randomUUID()};
+  await expect(settleReceipt(warehouseActor,payment)).rejects.toBeInstanceOf(AuthorizationError);
+  const first=await settleReceipt(owner,payment);
+  expect((await settleReceipt(owner,payment)).id).toBe(first.id);
+  expect((await outstanding(owner.role)).find(r=>r.id===receipt.id)?.balance.toString()).toBe("60");
+  await expect(settleReceipt(owner,{...payment,idempotencyKey:randomUUID(),reference:"excess",amount:"61"}))
+    .rejects.toMatchObject({code:"OVERPAYMENT"});
+  const attempts=await Promise.allSettled(["A","B"].map(reference=>settleReceipt(owner,{
+    ...payment,method:"CASH",reference:"cash-"+reference,amount:"60",idempotencyKey:randomUUID(),
+  })));
+  expect(attempts.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  const rows=await prisma.supplierSettlement.findMany({where:{receiptId:receipt.id}});
+  expect(rows).toHaveLength(2);
+  const movement=await prisma.cashMovement.findMany({where:{referenceType:"SUPPLIER_SETTLEMENT",referenceId:{in:rows.map(r=>r.id)}}});
+  expect(movement).toHaveLength(1);
+  expect(movement[0].amount.toFixed(2)).toBe("60.00");
+  expect((await outstanding(owner.role)).some(r=>r.id===receipt.id)).toBe(false);
+});

@@ -35,11 +35,13 @@ function addedLine(): ReceiptLine {
 }
 
 export function ReceiveStockForm({
+  allowCredit,
   suppliers,
   products,
   idempotencyKey,
   action,
 }: {
+  allowCredit: boolean;
   suppliers: SupplierOption[];
   products: ProductOption[];
   idempotencyKey: string;
@@ -136,6 +138,10 @@ export function ReceiveStockForm({
           />
         </label>
 
+        {allowCredit && <label>Supplier credit due date (optional)
+          <input name="dueOn" type="date" />
+          <small>Enter only for a credit invoice. Leave blank for untracked purchases.</small>
+        </label>}
         <label className="span-2">
           Notes
           <input name="notes" placeholder="Optional receiving note" />

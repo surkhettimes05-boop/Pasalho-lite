@@ -48,6 +48,7 @@ function sameReceiptCommand(
   existing: {
     supplierId: string | null;
     supplierReference: string | null;
+    dueOn: Date | null;
     notes: string | null;
     items: Array<{
       productId: string;
@@ -60,6 +61,7 @@ function sameReceiptCommand(
   if (
     existing.supplierId !== parsed.supplierId ||
     existing.supplierReference !== parsed.supplierReference ||
+    existing.dueOn?.toISOString().slice(0, 10) !== parsed.dueOn ||
     existing.notes !== parsed.notes
   ) {
     return false;
@@ -100,6 +102,10 @@ export async function postPurchaseReceipt(
   assertRole(actor.role, [Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
   const parsed = postReceiptInputSchema.parse(input);
 
+  if (parsed.dueOn) {
+    assertRole(actor.role, [Role.OWNER_ADMIN]);
+    if (!parsed.supplierReference) throw new BusinessError("INVOICE_REQUIRED","Credit needs a supplier invoice number.");
+  }
   const existing = await findExistingReceipt(parsed.idempotencyKey);
 
   if (existing) {
@@ -166,6 +172,7 @@ export async function postPurchaseReceipt(
             receiptNumber: buildReceiptNumber(now),
             supplierId: parsed.supplierId,
             supplierReference: parsed.supplierReference,
+            dueOn: parsed.dueOn ? parseOperatingDate(parsed.dueOn) : null,
             status: PurchaseReceiptStatus.POSTED,
             receivedAt: now,
             postedAt: now,

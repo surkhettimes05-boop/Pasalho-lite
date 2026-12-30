@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Role } from "@/generated/prisma/client";
+import { randomUUID } from "node:crypto";
+import { paySupplierAction } from "../actions";
+import { Role, Prisma } from "@/generated/prisma/client";
 import { requirePageRole } from "@/lib/auth/require-role";
 import { prisma } from "@/lib/db";
 import { formatNepalDateTime } from "@/lib/time";
@@ -14,7 +16,7 @@ export default async function ReceiptDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ success?: string }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
+  const actor = await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
   const { id } = await params;
   const query = await searchParams;
 
@@ -47,9 +49,12 @@ export default async function ReceiptDetailPage({
   }
 
   const totalCost = receipt.items.reduce(
-    (sum, item) => sum + Number(item.lineTotal),
-    0,
+    (sum, item) => sum.add(item.lineTotal),
+    new Prisma.Decimal(0),
   );
+  const payments = actor.role === Role.OWNER_ADMIN && receipt.dueOn
+    ? await prisma.supplierSettlement.findMany({where:{receiptId:id},orderBy:{createdAt:"asc"}}) : [];
+  const due = payments.reduce((value,p)=>value.sub(p.amount),totalCost);
 
   return (
     <div className="page-stack narrow-page">
@@ -65,6 +70,21 @@ export default async function ReceiptDetailPage({
           Back to receiving
         </Link>
       </header>
+      {receipt.dueOn && actor.role === Role.OWNER_ADMIN && <section className="panel">
+        <h3>Supplier balance · Rs {due.toFixed(2)}</h3>
+        <p>Due {receipt.dueOn.toISOString().slice(0,10)}</p>
+        {payments.map(p=><p key={p.id}>{formatNepalDateTime(p.createdAt)} · {p.method} · {p.reference} · Rs {p.amount.toFixed(2)}</p>)}
+        {query.success==="payment-failed" && <p role="alert">Check payment history, amount, reference and day status before retrying.</p>}
+        {due.gt(0) && <form action={paySupplierAction} className="form-grid">
+          <input type="hidden" name="receiptId" value={id}/>
+          <input type="hidden" name="idempotencyKey" value={randomUUID()}/>
+          <label>Amount paid (NPR)<input required name="amount" inputMode="decimal"/></label>
+          <label>Payment reference<input required minLength={3} name="reference"/></label>
+          <label>Paid from<select name="method"><option value="BANK">Bank</option><option value="CASH">Cash drawer</option></select></label>
+          <p>Record a completed payment only. Cash payouts reduce drawer cash automatically. No money is sent.</p>
+          <button className="primary-button" type="submit">Record payment</button>
+        </form>}
+      </section>}
 
       {query.success === "posted" ? (
         <div className="success-message" role="status">

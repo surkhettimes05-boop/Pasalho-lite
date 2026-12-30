@@ -17,6 +17,7 @@ const tables = [
   "StockLot",
   "LotUse",
   "Supplier",
+  "SupplierSettlement",
   "PurchaseReceiptItem",
   "SaleItem",
   "CustomerOrderItem",
@@ -63,6 +64,7 @@ async function snapshot(connectionString: string) {
 
     const integrity = await client.query(`
       SELECT
+        COALESCE((SELECT SUM("amount") FROM "SupplierSettlement"), 0)::text AS supplier_payments,
         COALESCE((SELECT SUM("remaining") FROM "StockLot"), 0)::text AS lot_quantity,
         COALESCE((SELECT SUM("quantity") FROM "LotUse"), 0)::text AS lot_usage,
         COALESCE((SELECT SUM("onHand" * "averageUnitCost") FROM "StockBalance"), 0)::text AS valued_stock,

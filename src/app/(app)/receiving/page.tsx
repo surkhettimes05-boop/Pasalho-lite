@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { outstanding } from "@/modules/receiving/payable";
+import { getNepalOperatingDateKey } from "@/lib/time";
 import Link from "next/link";
 import { Role } from "@/generated/prisma/client";
 import {
@@ -12,6 +14,7 @@ import { formatNepalDateTime } from "@/lib/time";
 import { getReceiptPage } from "@/modules/receiving/receipt.service";
 
 const errors: Record<string, string> = {
+  INVOICE_REQUIRED: "Enter an invoice reference for credit purchases.",
   LOT_REQUIRED: "Enter a lot and future expiry together. Start tracking only with zero units on hand.",
   SUPPLIER_NOT_FOUND: "Select an active supplier.",
   STORE_NOT_FOUND: "The store is unavailable.",
@@ -45,7 +48,8 @@ export default async function ReceivingPage({
     page?: string;
   }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
+  const actor = await requirePageRole([Role.OWNER_ADMIN, Role.WAREHOUSE_STAFF]);
+  const payables = actor.role === Role.OWNER_ADMIN ? await outstanding(actor.role) : [];
   const params = await searchParams;
   const currentPage = pageNumber(params.page);
 
@@ -86,6 +90,11 @@ export default async function ReceivingPage({
         </div>
         <span className="status-badge">{history.total} receipts</span>
       </header>
+      {payables.length > 0 && <details className="panel">
+        <summary>Open supplier credit invoices ({payables.length})</summary>
+        {payables.map(p=><p key={p.id}><Link href={`/receiving/${p.id}`}>{p.name} · {p.invoice}</Link>
+          {" · Rs "}{p.balance.toFixed(2)} · {p.due < getNepalOperatingDateKey() ? "Overdue" : "Due"} {p.due}</p>)}
+      </details>}
 
       {params.error ? (
         <p className="error-message" role="alert">
@@ -154,7 +163,7 @@ export default async function ReceivingPage({
             </p>
           </div>
         ) : (
-          <ReceiveStockForm
+          <ReceiveStockForm allowCredit={actor.role === Role.OWNER_ADMIN}
             suppliers={suppliers}
             products={products.map((product) => ({
               ...product,

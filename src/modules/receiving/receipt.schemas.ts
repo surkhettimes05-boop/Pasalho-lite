@@ -23,6 +23,7 @@ const receiptItemSchema = z.object({
 export const postReceiptInputSchema = z
   .object({
     supplierId: z.string().uuid(),
+    dueOn: z.iso.date().optional(),
     supplierReference: z
       .string()
       .trim()
