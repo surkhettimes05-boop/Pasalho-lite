@@ -81,7 +81,7 @@ function manualEffect(
   return requested;
 }
 
-async function assertOperatingDayOpen(
+export async function assertOperatingDayOpen(
   tx: Prisma.TransactionClient,
   storeLocationId: string,
   operatingDate: Date,

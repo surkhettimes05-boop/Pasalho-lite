@@ -263,6 +263,7 @@ model StockBalance {
 }
 
 model InventoryMovement {
+  unitCostSnapshot Decimal? @db.Decimal(12, 2)
   id             String                @id @default(uuid())
   productId      String
   locationId     String
@@ -498,6 +499,7 @@ model LoyaltyTransaction {
 }
 
 model Sale {
+  loyaltyExpected Boolean?
   id                String        @id @default(uuid())
   receiptNumber     String        @unique
   storeLocationId   String

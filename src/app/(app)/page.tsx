@@ -94,9 +94,9 @@ export default async function DashboardPage() {
 
         {report.visibility.storeInventory ? (
           <article className="summary-card">
-            <span>Store stock value</span>
+            <span>Costed store stock</span>
             <strong>{money(report.storeStockValue)}</strong>
-            <small>Current on-hand value</small>
+            <small>{report.uncostedStoreRows} SKUs excluded for missing costs</small>
           </article>
         ) : null}
 

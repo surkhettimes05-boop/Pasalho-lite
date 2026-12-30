@@ -86,7 +86,7 @@ beforeAll(async () => {
     supplierReference: `P6CORE-${suffix}`,
     notes: "",
     idempotencyKey: `p6-core-receipt-${suffix}`,
-    items: [{ productId, quantity: "17", unitCost: "150.00" }],
+    items: [{ productId, quantity: "17", unitCost: "135.00" }],
   });
 
 });
@@ -171,6 +171,10 @@ describe("Phase 6 COD core lifecycle", () => {
     });
 
     expect(order.status).toBe(CustomerOrderStatus.DISPATCHED);
+    const movement = await prisma.inventoryMovement.findFirstOrThrow({
+      where: { type: InventoryMovementType.COD_DISPATCH, referenceId: orderId, productId },
+    });
+    expect(movement.unitCostSnapshot?.toFixed(2)).toBe("135.00");
     expect(order.reservations[0].status).toBe(ReservationStatus.CONSUMED);
 
     let balance = await stock();

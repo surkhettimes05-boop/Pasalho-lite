@@ -17,9 +17,9 @@ import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { recordCreatorReversal } from "@/modules/creator-commission/commission.service";
-import { getNepalOperatingDateKey } from "@/lib/time";
-import { recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
-import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
+import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
+import { assertOperatingDayOpen, recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
+import { applyInboundAverageUnitCost, recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   applyEligibleSpendReversal,
   isLoyaltyEarningEnabled,
@@ -543,6 +543,7 @@ export async function processReturn(
           }
 
           const now = new Date();
+          await assertOperatingDayOpen(tx, source.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)));
           const kind = isRecovery ? ReturnKind.RECOVERY : ReturnKind.REFUND;
           const record = await tx.returnRecord.create({
             data: {
@@ -577,6 +578,18 @@ export async function processReturn(
           for (const item of preparedItems) {
             if (!item.restockQuantity.greaterThan(0)) continue;
 
+            const outbound = await tx.inventoryMovement.findFirst({
+              where: {
+                productId: item.productId, locationId: source.storeLocationId,
+                referenceId: source.id,
+                type: source.sourceType === ReturnSourceType.SALE
+                  ? InventoryMovementType.POS_SALE : InventoryMovementType.COD_DISPATCH,
+              },
+              select: { unitCostSnapshot: true },
+            });
+            const before = await tx.stockBalance.findUnique({
+              where: { productId_locationId: { productId: item.productId, locationId: source.storeLocationId } },
+            });
             await recordPhysicalInventoryMovement(tx, {
               productId: item.productId,
               locationId: source.storeLocationId,
@@ -587,6 +600,13 @@ export async function processReturn(
               idempotencyKey: `return-in:${record.id}:${item.originalLineId}`,
               reason: `Return ${record.returnNumber}: ${parsed.reason}`,
               actorUserId: actor.id,
+            });
+            await applyInboundAverageUnitCost(tx, {
+              locationId: source.storeLocationId, productId: item.productId,
+              previousQuantity: before?.onHand ?? new Prisma.Decimal(0),
+              previousAverageUnitCost: before?.averageUnitCost ?? null,
+              incomingQuantity: item.restockQuantity,
+              incomingUnitCost: outbound?.unitCostSnapshot ?? null,
             });
           }
 
@@ -658,7 +678,10 @@ export async function processReturn(
               });
             }
 
-            if (source.customerId && isLoyaltyEarningEnabled()) {
+            if (source.customerId && isLoyaltyEarningEnabled() && await tx.loyaltyTransaction.findFirst({
+              where: { customerId: source.customerId, sourceType: loyaltySourceType(source.sourceType),
+                sourceId: source.id, type: "EARN" }, select: { id: true },
+            })) {
               await applyEligibleSpendReversal(tx, {
                 customerId: source.customerId,
                 amount: refundTotal,

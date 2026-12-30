@@ -102,6 +102,7 @@ beforeAll(async () => {
         productId,
         locationId: warehouseId,
         onHand: new Prisma.Decimal("10"),
+        averageUnitCost: new Prisma.Decimal("47.50"),
         reserved: new Prisma.Decimal("0"),
       },
       {
@@ -536,18 +537,19 @@ describe("Phase 9 dashboard and reports", () => {
     const expectedWarehouseValue = balances
       .filter((row) => row.location.type === "WAREHOUSE")
       .reduce(
-        (sum, row) => sum.add(row.onHand.mul(row.product.costPrice)),
+        (sum, row) => sum.add(row.onHand.mul(row.averageUnitCost ?? 0).toDecimalPlaces(2)),
         new Prisma.Decimal(0),
       );
 
     const expectedStoreValue = balances
       .filter((row) => row.location.type === "STORE")
       .reduce(
-        (sum, row) => sum.add(row.onHand.mul(row.product.costPrice)),
+        (sum, row) => sum.add(row.onHand.mul(row.averageUnitCost ?? 0).toDecimalPlaces(2)),
         new Prisma.Decimal(0),
       );
 
     expect(expectedWarehouseValue.greaterThan(0)).toBe(true);
+    expect(dashboard.uncostedStoreRows).toBeGreaterThan(0);
     expect(dashboard.warehouseStockValue.isZero()).toBe(true);
     expect(dashboard.storeStockValue.equals(expectedStoreValue)).toBe(true);
   });

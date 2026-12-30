@@ -1,3 +1,5 @@
+import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
+import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import {
   InventoryMovementType,
   LocationType,
@@ -151,7 +153,7 @@ async function returnReplayOrConflict(parsed: FinalizeSaleInput) {
     );
   }
 
-  if (existing.sale.customerId && !existing.loyaltyTransaction) {
+  if (existing.sale.customerId && existing.sale.loyaltyExpected !== false && !existing.loyaltyTransaction) {
     throw new BusinessError(
       "SALE_INTEGRITY_ERROR",
       "Existing identified-customer sale is missing its loyalty transaction.",
@@ -242,7 +244,7 @@ async function finalizeSaleTransaction(
         appliedUnitPrice: Prisma.Decimal;
         discountAmount: Prisma.Decimal;
         lineTotal: Prisma.Decimal;
-        unitCostSnapshot: Prisma.Decimal;
+        unitCostSnapshot: Prisma.Decimal | null;
         pricingQuoteId: string;
         promotionReference: string | null;
         promotionSnapshot: PricingQuotePayload["items"][number]["promotionSnapshot"];
@@ -315,7 +317,7 @@ async function finalizeSaleTransaction(
           appliedUnitPrice,
           discountAmount,
           lineTotal: regularLineTotal,
-          unitCostSnapshot: product.costPrice,
+          unitCostSnapshot: balance?.averageUnitCost ?? null,
           pricingQuoteId: pricingQuote.quoteId,
           promotionReference: quoteItem.promotionReference,
           promotionSnapshot: quoteItem.promotionSnapshot,
@@ -337,8 +339,11 @@ async function finalizeSaleTransaction(
       }
       const now = new Date();
 
+      await assertOperatingDayOpen(tx, store.id, parseOperatingDate(getNepalOperatingDateKey(now)));
+      const loyaltyExpected = Boolean(parsed.customerId) && isLoyaltyEarningEnabled();
       const sale = await tx.sale.create({
         data: {
+          loyaltyExpected,
           receiptNumber: buildReceiptNumber(now),
           storeLocationId: store.id,
           customerId: parsed.customerId ?? null,
@@ -400,7 +405,7 @@ async function finalizeSaleTransaction(
       }
 
       const loyaltyTransaction =
-        parsed.customerId && isLoyaltyEarningEnabled()
+        parsed.customerId && loyaltyExpected
           ? await applyEligibleSpend(tx, {
               customerId: parsed.customerId,
               eligibleSpend: total,

@@ -36,14 +36,14 @@ async function postOfflineSale(
   snapshot: OfflineSnapshot,
   cashierId: string,
   actorId: string,
-  currentById: Map<string, { costPrice: Prisma.Decimal }>,
+  currentById: Map<string, { stockBalances: { averageUnitCost: Prisma.Decimal | null }[] }>,
   resolved: boolean,
 ) {
   const productById = new Map(snapshot.products.map((product) => [product.productId, product]));
   const total = new Prisma.Decimal(sale.subtotalCents).div(100);
   const newSale = await tx.sale.create({ data: {
     id: sale.transactionId, receiptNumber: sale.receiptNumber, storeLocationId: snapshot.storeId,
-    customerId: null, pricingQuoteSnapshot: { offlineSnapshotId: snapshot.id, terminalId: snapshot.terminalId, priceAuthority: "LITE_CATALOG_REGULAR", taxPolicy: snapshot.taxPolicy, localCreatedAt: sale.createdAt, ...(resolved ? { ownerResolved: true } : {}) },
+    customerId: null, loyaltyExpected: false, pricingQuoteSnapshot: { costBasis: "AT_SYNC", offlineSnapshotId: snapshot.id, terminalId: snapshot.terminalId, priceAuthority: "LITE_CATALOG_REGULAR", taxPolicy: snapshot.taxPolicy, localCreatedAt: sale.createdAt, ...(resolved ? { ownerResolved: true } : {}) },
     status: SaleStatus.FINALIZED, subtotal: total, discountTotal: new Prisma.Decimal(0), total,
     paymentStatus: PaymentStatus.PAID, finalizedAt: new Date(sale.createdAt), finalizedByUserId: cashierId,
     idempotencyKey: `offline:${sale.transactionId}`,
@@ -51,7 +51,7 @@ async function postOfflineSale(
       const product = productById.get(item.productId)!;
       const current = currentById.get(item.productId)!;
       const price = new Prisma.Decimal(item.priceCents).div(100);
-      return { productId: item.productId, skuSnapshot: product.sku, productNameSnapshot: product.name, quantity: new Prisma.Decimal(item.quantity), unitPrice: price, regularUnitPrice: price, appliedUnitPrice: price, discountAmount: new Prisma.Decimal(0), lineTotal: new Prisma.Decimal(item.lineTotalCents).div(100), unitCostSnapshot: current.costPrice, currency: "NPR" };
+      return { productId: item.productId, skuSnapshot: product.sku, productNameSnapshot: product.name, quantity: new Prisma.Decimal(item.quantity), unitPrice: price, regularUnitPrice: price, appliedUnitPrice: price, discountAmount: new Prisma.Decimal(0), lineTotal: new Prisma.Decimal(item.lineTotalCents).div(100), unitCostSnapshot: current.stockBalances[0]?.averageUnitCost ?? null, currency: "NPR" };
     }) },
   } });
   await tx.payment.create({ data: { sourceType: PaymentSourceType.SALE, sourceId: newSale.id, method: PaymentMethod.CASH, status: PaymentStatus.PAID, amount: total, collectedAt: new Date(sale.createdAt), refundedAmount: new Prisma.Decimal(0), idempotencyKey: `offline-payment:${sale.transactionId}`, recordedByUserId: cashierId } });

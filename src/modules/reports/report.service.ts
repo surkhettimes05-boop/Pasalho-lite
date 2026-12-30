@@ -130,8 +130,8 @@ async function currentInventory() {
         reserved,
         available,
         minimum,
-        costPrice: product.costPrice,
-        stockValue: onHand.mul(product.costPrice).toDecimalPlaces(2),
+        costPrice: balance?.averageUnitCost ?? null,
+        stockValue: balance?.averageUnitCost?.mul(onHand).toDecimalPlaces(2) ?? null,
         lowStock: available.lessThanOrEqualTo(minimum),
       };
     }),
@@ -142,11 +142,11 @@ async function currentInventory() {
     lowStock: rows.filter((row) => row.lowStock),
     warehouseValue: sumDecimals(
       rows.filter((row) => row.locationType === LocationType.WAREHOUSE),
-      (row) => row.stockValue,
+      (row) => row.stockValue ?? ZERO,
     ),
     storeValue: sumDecimals(
       rows.filter((row) => row.locationType === LocationType.STORE),
-      (row) => row.stockValue,
+      (row) => row.stockValue ?? ZERO,
     ),
   };
 }
@@ -323,6 +323,8 @@ export async function getDashboardReport(
     latestDailyClose: cashData?.[2] ?? null,
     warehouseStockValue: inventory.warehouseValue,
     storeStockValue: inventory.storeValue,
+    uncostedStoreRows: inventory.rows.filter((row) => row.locationType === LocationType.STORE &&
+      row.onHand.gt(0) && row.stockValue === null).length,
     lowStock: inventory.lowStock.slice(0, 20),
     lowStockCount: inventory.lowStock.length,
     openTransfers,
@@ -671,6 +673,8 @@ export async function getReportsData(
     inventoryRows: inventory.rows,
     warehouseStockValue: inventory.warehouseValue,
     storeStockValue: inventory.storeValue,
+    uncostedStoreRows: inventory.rows.filter((row) => row.locationType === LocationType.STORE &&
+      row.onHand.gt(0) && row.stockValue === null).length,
     movements,
     transfers,
     codStatus,

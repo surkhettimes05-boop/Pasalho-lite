@@ -443,6 +443,8 @@ export async function recordPhysicalInventoryMovement(
       locationId: input.locationId,
       type: input.type,
       quantityDelta: input.quantityDelta,
+      // Snapshot at physical consumption. Order lines themselves are append-only.
+      unitCostSnapshot: input.quantityDelta.isNegative() ? balance?.averageUnitCost ?? null : null,
       referenceType: input.referenceType,
       referenceId: input.referenceId,
       idempotencyKey: input.idempotencyKey,

@@ -1,3 +1,5 @@
+import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
+import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import {
   CustomerOrderStatus,
   InventoryMovementType,
@@ -739,6 +741,7 @@ export async function deliverCustomerOrder(
 
         const now = new Date();
 
+        await assertOperatingDayOpen(tx, order.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)));
         await tx.payment.update({
           where: { id: payment.id },
           data: {

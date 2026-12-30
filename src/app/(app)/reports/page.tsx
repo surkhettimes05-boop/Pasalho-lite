@@ -244,7 +244,7 @@ export default async function ReportsPage({
               </div>
             ) : null}
             <div>
-              <span>Store</span>
+              <span>Costed store stock ({data.uncostedStoreRows} uncosted SKUs excluded)</span>
               <strong>{money(data.storeStockValue)}</strong>
             </div>
             <div>

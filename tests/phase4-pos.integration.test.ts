@@ -348,7 +348,7 @@ describe("Phase 4 POS", () => {
 
   it("does not queue creator credit for a cashier-entered unverified phone", async () => {
     const customer = await createCustomer(cashier, {
-      phone: `98${suffix.replace(/\D/g, "").padEnd(8, "8").slice(0, 8)}`,
+      phone: `981${parseInt(suffix, 16).toString().padStart(7, "0").slice(-7)}`,
       name: "Unverified Creator Test Customer",
       notes: "",
     });
@@ -365,7 +365,7 @@ describe("Phase 4 POS", () => {
 
   it("shows verified founding membership and excludes suspended pricing", async () => {
     const founding = await createCustomer(cashier, {
-      phone: `98${suffix.replace(/\D/g, "").padEnd(8, "1").slice(0, 8)}`,
+      phone: `980${parseInt(suffix, 16).toString().padStart(7, "0").slice(-7)}`,
       name: "Founding Pricing Member",
       notes: "",
     });
@@ -599,4 +599,39 @@ describe("Phase 4 POS", () => {
     expect(persistedItem.unitPrice.toFixed(2)).toBe("100.00");
     expect(persistedPayment.amount.toFixed(2)).toBe("300.00");
   });
+});
+
+it("replays a paid sale after earning is re-enabled and preserves weighted cost", async () => {
+  const digits = parseInt(suffix, 16).toString().padStart(7, "0").slice(-7);
+  const customer = await createCustomer(cashier, { name: "Replay customer", phone: `982${digits}`, notes: "" });
+  const p = await createProduct(owner, {
+    sku: `COST-${suffix}`, barcode: `690${digits}`, name: "Weighted example",
+    category: "Test", unit: "pcs", costPrice: "100", sellingPrice: "180", mrp: "200",
+    warehouseMinStock: "0", storeMinStock: "0", active: true,
+  });
+  const supplier = await createSupplier(owner, { name: `Costs ${suffix}`, phone: "", notes: "" });
+  for (const unitCost of ["100", "150"]) {
+    await postPurchaseReceipt(owner, { supplierId: supplier.id, notes: "",
+      supplierReference: `cost-${unitCost}-${suffix}`, idempotencyKey: `cost-${unitCost}-${suffix}`,
+      items: [{ productId: p.id, quantity: "100", unitCost }] });
+  }
+  const input = { customerId: customer.id, idempotencyKey: `retry-off-${suffix}`,
+    paymentMethod: PaymentMethod.CASH, items: [{ productId: p.id, quantity: "100" }] };
+  const previous = process.env.LOYALTY_EARN_ENABLED;
+  try {
+    process.env.LOYALTY_EARN_ENABLED = "false";
+    const first = await finalizeSale(cashier, input);
+    process.env.LOYALTY_EARN_ENABLED = "true";
+    const replay = await finalizeSale(cashier, input);
+    expect(replay.sale.id).toBe(first.sale.id);
+    expect(replay.loyaltyTransaction).toBeNull();
+    expect(first.sale.items[0].unitCostSnapshot?.toFixed(2)).toBe("125.00");
+    const stock = await prisma.stockBalance.findUniqueOrThrow({
+      where: { productId_locationId: { productId: p.id, locationId: storeId } },
+    });
+    expect(stock.onHand.toString()).toBe("100");
+  } finally {
+    if (previous === undefined) delete process.env.LOYALTY_EARN_ENABLED;
+    else process.env.LOYALTY_EARN_ENABLED = previous;
+  }
 });
