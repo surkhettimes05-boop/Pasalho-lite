@@ -81,8 +81,17 @@ export default async function ReportsPage({
           <div><span>Gross contribution</span><strong>{owner.margin ? money(owner.margin) : "Review costs"}</strong></div>
         </div>
         <p className="muted">Excludes delivery and overhead. Contribution is withheld for missing costs ({owner.summary.missing} lines) or offline estimates ({owner.summary.provisional} lines).</p>
+        <h3>Current store valuation</h3>
+        <p>Catalogue reference {money(owner.valuation.reference)} · Weighted average {owner.valuation.unknown ? "Incomplete" : money(owner.valuation.weighted)} · Products missing cost {owner.valuation.unknown}</p>
+        <p>Ambiguous receipts predate loyalty tracking and have no earning record. Review them before awarding points.</p>
         <h3>Current exceptions · all dates</h3>
         <ul>{Object.entries(owner.issues).map(([name,count])=><li key={name}>{name} · {count}</li>)}</ul>
+        {owner.receipts.length > 0 && <details>
+          <summary>Receipts missing loyalty entries · latest 50</summary>
+          <ul>{owner.receipts.map(r=><li key={r.id}>
+            <Link href={`/pos/${r.id}`}>{r.receipt}</Link> · {r.expected ? "Earning expected" : "Eligibility unknown"}
+          </li>)}</ul>
+        </details>}
         <h3>Stock to review · first 100 lots</h3>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>SKU</th><th>Lot</th><th>Supplier</th><th>Units</th><th>Expiry</th><th>Action window</th></tr></thead>

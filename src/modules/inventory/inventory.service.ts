@@ -1,3 +1,5 @@
+import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
+import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import { saleableLots } from "@/modules/inventory/lots";
 import {
   InventoryMovementType,
@@ -95,6 +97,7 @@ export async function adjustInventory(
         );
       }
 
+      await assertOperatingDayOpen(tx, location.id, parseOperatingDate(getNepalOperatingDateKey()));
       const referenceId = crypto.randomUUID();
 
       const movement = await tx.inventoryMovement.create({
@@ -103,6 +106,7 @@ export async function adjustInventory(
           locationId: parsed.locationId,
           type: movementType,
           quantityDelta: delta,
+          unitCostSnapshot: delta.isNegative() ? balance?.averageUnitCost ?? null : null,
           referenceType: "STOCK_ADJUSTMENT",
           referenceId,
           idempotencyKey: parsed.idempotencyKey,
@@ -405,6 +409,7 @@ export async function recordPhysicalInventoryMovement(
     locationId: string;
     type: InventoryMovementType;
     quantityDelta: Prisma.Decimal;
+    incomingUnitCost?: Prisma.Decimal | null;
     referenceType: string;
     referenceId: string;
     idempotencyKey: string;
@@ -452,8 +457,8 @@ export async function recordPhysicalInventoryMovement(
       locationId: input.locationId,
       type: input.type,
       quantityDelta: input.quantityDelta,
-      // Snapshot at physical consumption. Order lines themselves are append-only.
-      unitCostSnapshot: input.quantityDelta.isNegative() ? balance?.averageUnitCost ?? null : null,
+      unitCostSnapshot: input.quantityDelta.isNegative()
+        ? balance?.averageUnitCost ?? null : input.incomingUnitCost ?? null,
       referenceType: input.referenceType,
       referenceId: input.referenceId,
       idempotencyKey: input.idempotencyKey,
@@ -474,6 +479,13 @@ export async function recordPhysicalInventoryMovement(
       }
     }
   }
+  // Update quantity and valuation together, including bonus units and returns.
+  const averageUnitCost = weightedCost({
+    previousQuantity: currentOnHand,
+    previousAverageUnitCost: balance?.averageUnitCost ?? null,
+    incomingQuantity: input.quantityDelta,
+    incomingUnitCost: input.incomingUnitCost ?? null,
+  });
   await tx.stockBalance.upsert({
     where: {
       productId_locationId: {
@@ -486,11 +498,11 @@ export async function recordPhysicalInventoryMovement(
       locationId: input.locationId,
       onHand: nextOnHand,
       reserved: currentReserved,
-      averageUnitCost: null,
+      averageUnitCost,
     },
     update: {
       onHand: nextOnHand,
-      ...(input.quantityDelta.greaterThan(0) ? { averageUnitCost: null } : {}),
+      averageUnitCost,
     },
   });
 
@@ -581,11 +593,8 @@ export async function changeInventoryReserved(
 }
 
 
-export async function applyInboundAverageUnitCost(
-  tx: Prisma.TransactionClient,
+function weightedCost(
   input: {
-    productId: string;
-    locationId: string;
     previousQuantity: Prisma.Decimal;
     previousAverageUnitCost: Prisma.Decimal | null;
     incomingQuantity: Prisma.Decimal;
@@ -606,15 +615,5 @@ export async function applyInboundAverageUnitCost(
           .div(input.previousQuantity.add(input.incomingQuantity))
           .toDecimalPlaces(8);
 
-  await tx.stockBalance.update({
-    where: {
-      productId_locationId: {
-        productId: input.productId,
-        locationId: input.locationId,
-      },
-    },
-    data: { averageUnitCost: nextAverageUnitCost },
-  });
-
-  return nextAverageUnitCost;
+  return nextAverageUnitCost?.toDecimalPlaces(8) ?? null;
 }

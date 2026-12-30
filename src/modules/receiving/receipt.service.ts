@@ -1,3 +1,4 @@
+import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
 import {
   InventoryMovementType,
   LocationType,
@@ -10,7 +11,7 @@ import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
-import { applyInboundAverageUnitCost, recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
+import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   postReceiptInputSchema,
   type PostReceiptInput,
@@ -167,6 +168,7 @@ export async function postPurchaseReceipt(
         }
 
         const now = new Date();
+        await assertOperatingDayOpen(tx, store.id, parseOperatingDate(getNepalOperatingDateKey(now)));
         const receipt = await tx.purchaseReceipt.create({
           data: {
             receiptNumber: buildReceiptNumber(now),
@@ -195,7 +197,6 @@ export async function postPurchaseReceipt(
             },
           });
           const previousQuantity = balanceBefore?.onHand ?? new Prisma.Decimal(0);
-          const previousAverageCost = balanceBefore?.averageUnitCost ?? null;
           const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
           const freeQuantity = new Prisma.Decimal(item.freeQuantity ?? 0);
           const received = quantity.add(freeQuantity);
@@ -222,6 +223,7 @@ export async function postPurchaseReceipt(
             locationId: store.id,
             type: InventoryMovementType.PURCHASE_RECEIPT,
             quantityDelta: received,
+            incomingUnitCost: lineTotal.div(received),
             referenceType: "PURCHASE_RECEIPT",
             referenceId: receipt.id,
             idempotencyKey: `${parsed.idempotencyKey}:${item.productId}`,
@@ -232,14 +234,6 @@ export async function postPurchaseReceipt(
             productId: item.productId, locationId: store.id, movementId: posted.movement.id,
             code: item.lotCode, expiresOn, remaining: received,
           } });
-          await applyInboundAverageUnitCost(tx, {
-            productId: item.productId,
-            locationId: store.id,
-            previousQuantity,
-            previousAverageUnitCost: previousAverageCost,
-            incomingQuantity: received,
-            incomingUnitCost: lineTotal.div(received),
-          });
         }
 
         await tx.auditLog.create({

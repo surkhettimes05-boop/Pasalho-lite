@@ -600,6 +600,7 @@ export async function dispatchCustomerOrder(
         );
 
         const now = new Date();
+        await assertOperatingDayOpen(tx, order.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)));
 
         for (const item of order.items) {
           const reservation = reservationByProduct.get(item.productId);

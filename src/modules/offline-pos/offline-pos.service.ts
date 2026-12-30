@@ -187,8 +187,10 @@ export async function ingestOfflineSale(actor: SessionUser, input: unknown) {
   const reviewReason = terminal.revokedAt ? "TERMINAL_REVOKED" :
     !terminal.cashier.active || (terminal.cashier.role !== Role.OWNER_ADMIN && terminal.cashier.role !== Role.CASHIER_STORE) ? "CASHIER_PERMISSION_CHANGED" :
     actor.id !== terminal.cashierUserId && actor.role !== Role.OWNER_ADMIN ? "SYNC_ACTOR_MISMATCH" :
+    createdAt.getTime() > Date.now() + 5 * 60_000 ? "OFFLINE_AUTHORIZATION_EXPIRED_OR_CLOCK_DRIFT" :
     createdAt < new Date(issuedAt.getTime() - 5 * 60_000) || createdAt > expiresAt ? "OFFLINE_AUTHORIZATION_EXPIRED_OR_CLOCK_DRIFT" :
-    Date.now() > expiresAt.getTime() + 72 * 60 * 60_000 ? "SYNC_TOO_LATE" : null;
+    Date.now() > expiresAt.getTime() + 72 * 60 * 60_000 ? "SYNC_TOO_LATE" :
+    operatingDate !== getNepalOperatingDateKey() ? "CROSS_DAY_RECEIPT" : null;
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {

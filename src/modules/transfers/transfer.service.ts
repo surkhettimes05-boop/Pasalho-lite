@@ -9,7 +9,7 @@ import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
-import { applyInboundAverageUnitCost, recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
+import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   createTransferInputSchema,
   dispatchTransferInputSchema,
@@ -549,22 +549,12 @@ export async function receiveTransfer(
         }
 
         if (received.greaterThan(0)) {
-          const destinationBalance = await tx.stockBalance.findUnique({
-            where: {
-              productId_locationId: {
-                productId: item.productId,
-                locationId: transfer.toLocationId,
-              },
-            },
-          });
-          const previousQuantity = destinationBalance?.onHand ?? new Prisma.Decimal(0);
-          const previousAverageCost = destinationBalance?.averageUnitCost ?? null;
-          const incomingUnitCost = item.unitCostSnapshot;
           await recordPhysicalInventoryMovement(tx, {
             productId: item.productId,
             locationId: transfer.toLocationId,
             type: InventoryMovementType.TRANSFER_IN,
             quantityDelta: received,
+            incomingUnitCost: item.unitCostSnapshot,
             referenceType: "TRANSFER",
             referenceId: transfer.id,
             idempotencyKey: `transfer-receive:${parsed.idempotencyKey}:${item.id}`,
@@ -572,14 +562,6 @@ export async function receiveTransfer(
             actorUserId: actor.id,
           });
 
-          await applyInboundAverageUnitCost(tx, {
-            productId: item.productId,
-            locationId: transfer.toLocationId,
-            previousQuantity,
-            previousAverageUnitCost: previousAverageCost,
-            incomingQuantity: received,
-            incomingUnitCost,
-          });
         }
 
         await tx.transferItem.update({

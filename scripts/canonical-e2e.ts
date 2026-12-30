@@ -1,4 +1,5 @@
 import "../tests/setup-env";
+import { ownerReview } from "../src/modules/reports/owner-review";
 import { rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -357,6 +358,20 @@ await rejects(finalizeSale(cashier, {
   items: [{ productId: product.id, quantity: "1" }],
 }), { code: "CASH_DAY_CLOSED" });
 eq(await prisma.sale.count({ where: { idempotencyKey: blockedKey } }), 0, "sale after close");
+await rejects(processReturn(cashier, {
+  sourceType: ReturnSourceType.SALE, sourceId: posSale.sale.id, reason: "After close test",
+  idempotencyKey: `e2e-after-close-return-${suffix}`,
+  items: [{ originalLineId: posSale.sale.items[0].id, quantity: "1", physicallyReturned: true, restockQuantity: "1" }],
+}), { code: "CASH_DAY_CLOSED" });
+await rejects(recordCashMovement(cashier, {
+  operatingDate: dateKey, type: CashMovementType.EXPENSE, effect: null, amount: "10.00",
+  category: "TEST", reason: "After close test", idempotencyKey: `e2e-after-close-expense-${suffix}`,
+}), { code: "CASH_DAY_CLOSED" });
+const review = await ownerReview(Role.OWNER_ADMIN, dateKey, dateKey);
+for (const [check, count] of Object.entries(review.issues)) eq(count, 0, check);
+eq(review.valuation.weighted.toFixed(2), "1650.00", "weighted store value");
+eq(review.valuation.reference.toFixed(2), "1500.00", "reference value");
+eq(review.summary.cost.toFixed(2), "550.00", "net cost of five units");
 const preview = await getDailyClosePreview(dateKey);
 eq(preview.snapshot.cashRefunds.toFixed(2), "250.00", "cash refunds in close");
 eq(preview.snapshot.qrNonCashSales.toFixed(2), "250.00", "QR sales in close");

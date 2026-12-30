@@ -385,7 +385,13 @@ export async function closeOperatingDay(
         include: dailyCloseInclude,
       });
 
-      if (replayAfterConflict) return replayAfterConflict;
+      if (replayAfterConflict) {
+        if (replayAfterConflict.operatingDate.getTime() !== operatingDate.getTime() ||
+            !replayAfterConflict.actualCash.equals(actualCash) || replayAfterConflict.notes !== parsed.notes) {
+          throw new BusinessError("IDEMPOTENCY_CONFLICT", "That close key was already used differently.");
+        }
+        return replayAfterConflict;
+      }
 
       throw new BusinessError(
         "DAILY_CLOSE_ALREADY_EXISTS",
@@ -409,7 +415,17 @@ export async function reopenDailyClose(
     include: dailyCloseInclude,
   });
 
-  if (replay) return replay;
+  if (replay) {
+    const evidence = await prisma.auditLog.findFirst({
+      where: { entityType: "DailyClose", entityId: replay.id, action: "DAILY_CLOSE_REOPENED",
+        actorUserId: actor.id, afterData: { path: ["reason"], equals: parsed.reason } },
+      select: { id: true },
+    });
+    if (replay.id !== parsed.closeId || !evidence) {
+      throw new BusinessError("IDEMPOTENCY_CONFLICT", "That reopen key was already used differently.");
+    }
+    return replay;
+  }
 
   return prisma.$transaction(
     async (tx) => {

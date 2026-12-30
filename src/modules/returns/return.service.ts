@@ -19,7 +19,7 @@ import { prisma } from "@/lib/db";
 import { recordCreatorReversal } from "@/modules/creator-commission/commission.service";
 import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import { assertOperatingDayOpen, recordSystemRefundCashMovement } from "@/modules/cash/cash.service";
-import { applyInboundAverageUnitCost, recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
+import { recordPhysicalInventoryMovement } from "@/modules/inventory/inventory.service";
 import {
   applyEligibleSpendReversal,
   isLoyaltyEarningEnabled,
@@ -595,26 +595,17 @@ export async function processReturn(
               },
               select: { unitCostSnapshot: true },
             });
-            const before = await tx.stockBalance.findUnique({
-              where: { productId_locationId: { productId: item.productId, locationId: source.storeLocationId } },
-            });
             await recordPhysicalInventoryMovement(tx, {
               productId: item.productId,
               locationId: source.storeLocationId,
               type: InventoryMovementType.RETURN_IN,
               quantityDelta: item.restockQuantity,
+              incomingUnitCost: outbound?.unitCostSnapshot ?? null,
               referenceType: "RETURN",
               referenceId: record.id,
               idempotencyKey: `return-in:${record.id}:${item.originalLineId}`,
               reason: `Return ${record.returnNumber}: ${parsed.reason}`,
               actorUserId: actor.id,
-            });
-            await applyInboundAverageUnitCost(tx, {
-              locationId: source.storeLocationId, productId: item.productId,
-              previousQuantity: before?.onHand ?? new Prisma.Decimal(0),
-              previousAverageUnitCost: before?.averageUnitCost ?? null,
-              incomingQuantity: item.restockQuantity,
-              incomingUnitCost: outbound?.unitCostSnapshot ?? null,
             });
           }
 

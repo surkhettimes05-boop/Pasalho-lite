@@ -244,6 +244,9 @@ describe("Phase 8 canonical daily close", () => {
       idempotencyKey: `p8-reopen-owner-${suffix}`,
     });
 
+    await expect(reopenDailyClose(owner, {
+      closeId, reason: "Different explanation", idempotencyKey: `p8-reopen-owner-${suffix}`,
+    })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
     expect(reopened.status).toBe(DailyCloseStatus.REOPENED);
     expect(reopened.reopenedByUserId).toBe(owner.id);
     expect(reopened.reopenedAt).not.toBeNull();

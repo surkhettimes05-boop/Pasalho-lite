@@ -15,7 +15,8 @@ import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
 import { createCustomer } from "@/modules/customers/customer.service";
 import { createCreator, enrollLiteMember } from "@/modules/membership/membership.service";
-import { adjustInventory } from "@/modules/inventory/inventory.service";
+import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
+import { createSupplier } from "@/modules/receiving/supplier.service";
 import {
   confirmCustomerOrder,
   createCustomerOrder,
@@ -80,12 +81,10 @@ beforeAll(async () => {
   const creator = await createCreator(owner, { code: `COD${suffix}`.toUpperCase(), name: "COD creator", phone: `97${digits}` });
   await enrollLiteMember(owner, { customerId, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
 
-  await adjustInventory(owner, {
-    productId,
-    locationId: storeId,
-    direction: "IN",
-    quantity: "12",
-    reason: "Phase 7 COD test opening stock",
+  const supplier = await createSupplier(owner, { name: `COD supplier ${suffix}`, phone: "", notes: "" });
+  await postPurchaseReceipt(owner, {
+    supplierId: supplier.id, supplierReference: suffix, notes: "",
+    items: [{productId, quantity:"12", unitCost:"95.00"}],
     idempotencyKey: `p7-cod-opening-${suffix}`,
   });
 
@@ -148,6 +147,10 @@ describe("Phase 7 COD returns and failed-delivery recovery", () => {
     });
 
     expect(result.kind).toBe(ReturnKind.REFUND);
+    const restock = await prisma.inventoryMovement.findFirstOrThrow({
+      where: { referenceId: result.id, type: "RETURN_IN" },
+    });
+    expect(restock.unitCostSnapshot?.toFixed(2)).toBe("95.00");
     expect(result.refundAmount.toFixed(2)).toBe("250.00");
     const earned = await prisma.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:CUSTOMER_ORDER:${deliveredOrderId}` } });
     expect(earned.eligibleSpend.toFixed(2)).toBe("500.00");
@@ -281,6 +284,10 @@ describe("Phase 7 COD returns and failed-delivery recovery", () => {
     });
 
     expect(recovery.kind).toBe(ReturnKind.RECOVERY);
+    const restock = await prisma.inventoryMovement.findFirstOrThrow({
+      where: { referenceId: recovery.id, type: "RETURN_IN" },
+    });
+    expect(restock.unitCostSnapshot?.toFixed(2)).toBe("95.00");
     expect(recovery.refundAmount.toFixed(2)).toBe("0.00");
     expect(recovery.refundMethod).toBeNull();
     expect((await stockOnHand()).toString()).toBe(

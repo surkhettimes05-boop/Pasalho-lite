@@ -124,12 +124,12 @@ export async function recordCashMovement(
   const amount = new Prisma.Decimal(parsed.amount);
   const effect = manualEffect(parsed.type, parsed.effect);
 
-  const replay = await prisma.cashMovement.findUnique({
+  const readMovement = () => prisma.cashMovement.findUnique({
     where: { idempotencyKey: parsed.idempotencyKey },
     include: cashMovementInclude,
   });
 
-  if (replay) {
+  function validateReplay(replay: NonNullable<Awaited<ReturnType<typeof readMovement>>>) {
     const same =
       replay.operatingDate.getTime() === operatingDate.getTime() &&
       replay.type === parsed.type &&
@@ -147,6 +147,8 @@ export async function recordCashMovement(
 
     return replay;
   }
+  const replay = await readMovement();
+  if (replay) return validateReplay(replay);
 
   try {
     return await prisma.$transaction(
@@ -202,7 +204,7 @@ export async function recordCashMovement(
         include: cashMovementInclude,
       });
 
-      if (replayAfterConflict) return replayAfterConflict;
+      if (replayAfterConflict) return validateReplay(replayAfterConflict);
 
       if (parsed.type === CashMovementType.OPENING_CASH) {
         throw new BusinessError(

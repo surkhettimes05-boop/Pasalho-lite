@@ -28,3 +28,17 @@ The optional STORE_STRESS=1 catalogue test used 20,000 products, 100,000 synthet
 2. Run the integration suite and operating day on isolated databases. Repeat with store devices and verify receipts, cash, QR references, lot totals and offline replay independently.
 3. Stop on any duplicate payment, unexplained variance, missing movement or failed recovery. Preserve the transaction history and reconcile any writes after the snapshot before attempting rollback.
 4. Obtain owner and accountant approval for refund rules, costing and billing. Conduct a supervised pilot before considering a wider release.
+
+## Phase B verification and handover
+
+Use Reports as the owner at each daily close. The current exceptions cover all dates, so a missed posting from yesterday remains visible today. Running the report takes a consistent read-only snapshot. It does not change stock or award points.
+
+- Check movement balances, active reservations and lots. Compare cumulative returned units to the original line, then compare physical stock to restocked quantities. A refund alone never restores stock.
+- Match payments to sales and delivered orders, including cumulative refunds and the cash component of split refunds. Check account points and spend remainders against the loyalty ledger, then compare earned spend and creator commissions to net merchandise by source. A frozen loyalty ledger can leave a refund awaiting review. Preserve the original entries.
+- Open flagged receipts. Unknown eligibility means historical data cannot prove whether points were due. A missing expected earn requires investigation. Use the original sale key for retries. Never create another sale to correct points.
+- Compare current catalogue reference and weighted stock values on the same inventory snapshot. Catalogue cost remains the member pricing floor. Weighted average values physical stock and supplies sale and dispatch cost. Receipt cost includes bonus units in the denominator. Unknown cost stays unknown. Offline cost at sync is provisional. Have the accountant verify these policies against store invoices before cutover.
+- A cross-day offline upload goes to review. Compare the signed receipt, original transaction date, sync time, stock and physical cash. If the original day is closed, only the owner can reopen it with an audited explanation. Record evidence, post the original sale once, recount and close again. If cash was actually returned, use the supervised cash refund path. Preserve both close snapshots.
+
+The isolated operating day rejects new sales, returns and expenses after close. The offline integration test races an upload with close, checks the persisted drawer, blocks COD collection after close and tests owner-authorized recovery. A separate test receives 100 units each at NPR 100 and NPR 150, sells 100 at NPR 180 and verifies NPR 12,500 remaining value and NPR 5,500 contribution. The COD tests use a receipt cost of NPR 95 and catalogue cost of NPR 120 to verify partial returns and failed-delivery recovery.
+
+Outstanding external checks include a power interruption on the actual registers, a multi-terminal close with the store network disconnected, and accountant approval against existing valuation records.

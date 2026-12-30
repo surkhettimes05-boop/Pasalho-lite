@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { InventoryMovementType, PaymentSourceType, Role } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/db";
-import { closeOperatingDay, getDailyClosePreview } from "@/modules/daily-close/daily-close.service";
+import { createCustomer } from "@/modules/customers/customer.service";
+import { createCustomerOrder, confirmCustomerOrder, packCustomerOrder, dispatchCustomerOrder, deliverCustomerOrder } from "@/modules/orders/order.service";
+import { reopenDailyClose, closeOperatingDay, getDailyClosePreview } from "@/modules/daily-close/daily-close.service";
 import { getNepalOperatingDateKey } from "@/lib/time";
 import { getProvisionCandidates, ingestOfflineSale, listOfflineReviews, provisionOfflineTerminal, renewOfflineSnapshot, resolveOfflineSubmission, revokeOfflineTerminal } from "@/modules/offline-pos/offline-pos.service";
 import { createProduct } from "@/modules/products/product.service";
@@ -106,6 +108,55 @@ describe("offline cash POS reconciliation", () => {
     changedPayload.payment.tenderedCents += 100;
     const altered = JSON.stringify(changedPayload);
     await expect(ingestOfflineSale(cashier, { payload: altered, signature: sign("sha256", Buffer.from(altered), { key: keys.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64") })).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("serializes offline upload with close and requires owner review for late cash", async () => {
+    const customer = await createCustomer(owner, {
+      phone: "98" + String(parseInt(suffix, 16) % 100000000).padStart(8, "0"), name: "Close test", notes: "",
+    });
+    const order = await createCustomerOrder(cashier, {
+      customerId: customer.id, addressText: "Close test delivery", deliveryCharge: "0", notes: "",
+      idempotencyKey: randomUUID(), items: [{productId, quantity: "1"}],
+    });
+    await confirmCustomerOrder(cashier, order.id, {idempotencyKey: randomUUID()});
+    await packCustomerOrder(cashier, order.id, {idempotencyKey: randomUUID()});
+    await dispatchCustomerOrder(cashier, order.id, {idempotencyKey: randomUUID()});
+
+    const { snapshot, keys } = await provision();
+    const request = envelope(snapshot, keys.privateKey);
+    const operatingDate = getNepalOperatingDateKey();
+    const terminals = await prisma.offlineTerminal.findMany({where:{storeLocationId:storeId, revokedAt:null}});
+    const command = {operatingDate, actualCash: "0", notes: "Concurrent close rehearsal",
+      terminalChecks: terminals.map(t=>t.id), idempotencyKey: randomUUID()};
+    const before = (await getDailyClosePreview(operatingDate)).snapshot.cashPosSales;
+    const [closing, upload] = await Promise.allSettled([
+      closeOperatingDay(owner, command), ingestOfflineSale(cashier, request),
+    ]);
+    if (closing.status === "rejected") expect(closing.reason.code).toBe("P2034");
+    if (upload.status === "rejected") expect(upload.reason.code).toBe("P2034");
+    const close = closing.status === "fulfilled" ? closing.value : await closeOperatingDay(owner, command);
+    try {
+      const posted = upload.status === "fulfilled" && upload.value.status === "SYNCED";
+      expect(close.cashPosSales.eq(before.add(posted ? 100 : 0))).toBe(true);
+      await expect(deliverCustomerOrder(cashier, order.id, {idempotencyKey:randomUUID()}))
+        .rejects.toMatchObject({code:"CASH_DAY_CLOSED"});
+      const late = await ingestOfflineSale(cashier, posted ? envelope(snapshot, keys.privateKey) : request);
+      expect(late.reason).toBe("OPERATING_DAY_CLOSED");
+      expect(late.saleId).toBeNull();
+      const review = (await listOfflineReviews(owner)).find(r=>r.transactionId===late.transactionId)!;
+      const resolution = {transactionId:late.transactionId, payloadHash:review.payloadHash, cashAmountCents:10000,
+        action:"POST_SALE", evidence:"Owner counted original signed receipt against physical drawer."};
+      await expect(resolveOfflineSubmission(owner,resolution)).rejects.toMatchObject({code:"OFFLINE_DAY_CLOSED"});
+      await reopenDailyClose(owner, {closeId:close.id, reason:"Review late offline receipt", idempotencyKey:randomUUID()});
+      const result = await resolveOfflineSubmission(owner,resolution);
+      expect(await resolveOfflineSubmission(owner,resolution)).toEqual(result);
+      expect((await getDailyClosePreview(operatingDate)).snapshot.cashPosSales.eq(close.cashPosSales.add(100))).toBe(true);
+      await deliverCustomerOrder(cashier, order.id, {idempotencyKey:randomUUID()});
+    } finally {
+      if ((await getDailyClosePreview(operatingDate)).activeClose) {
+        await reopenDailyClose(owner, {closeId:close.id, reason:"Finish isolated test", idempotencyKey:randomUUID()});
+      }
+    }
   });
 
   it("keeps an approved historical regular price after the catalog changes", async () => {

@@ -630,6 +630,13 @@ it("replays a paid sale after earning is re-enabled and preserves weighted cost"
       where: { productId_locationId: { productId: p.id, locationId: storeId } },
     });
     expect(stock.onHand.toString()).toBe("100");
+    expect(stock.averageUnitCost?.mul(stock.onHand).toFixed(2)).toBe("12500.00");
+    const line = first.sale.items[0];
+    expect(first.sale.total.sub(line.unitCostSnapshot!.mul(line.quantity)).toFixed(2)).toBe("5500.00");
+    expect(await prisma.payment.count({where:{sourceId:first.sale.id}})).toBe(1);
+    expect(await prisma.inventoryMovement.count({where:{referenceId:first.sale.id}})).toBe(1);
+    await expect(finalizeSale(cashier, {...input, items:[{productId:p.id,quantity:"99"}]}))
+      .rejects.toMatchObject({code:"IDEMPOTENCY_CONFLICT"});
   } finally {
     if (previous === undefined) delete process.env.LOYALTY_EARN_ENABLED;
     else process.env.LOYALTY_EARN_ENABLED = previous;
