@@ -10,6 +10,7 @@ import {
 } from "@/modules/inventory/inventory.service";
 
 const errors: Record<string, string> = {
+  LOT_REQUIRED: "Receive tracked stock through Receiving with a lot code and expiry.",
   INSUFFICIENT_STOCK: "Adjustment would make stock negative.",
   RESERVED_STOCK_CONFLICT: "Adjustment would reduce stock below reserved stock.",
   IDEMPOTENCY_CONFLICT: "That adjustment request conflicts with an earlier request.",

@@ -55,6 +55,9 @@ export async function postReceiptAction(formData: FormData) {
     productId: value(formData, `productId_${index}`),
     quantity: value(formData, `quantity_${index}`),
     unitCost: value(formData, `unitCost_${index}`),
+    freeQuantity: value(formData, `freeQuantity_${index}`) || undefined,
+    lotCode: value(formData, `lotCode_${index}`) || undefined,
+    expiresOn: value(formData, `expiresOn_${index}`) || undefined,
   }));
 
   let receiptId: string;

@@ -1,3 +1,4 @@
+import { saleableLots } from "@/modules/inventory/lots";
 import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
 import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import {
@@ -547,6 +548,7 @@ export async function getPosCatalog() {
     },
   });
 
+  const availableToSell = await saleableLots(prisma);
   return products.map((product) => {
     const balance = product.stockBalances[0];
     const onHand = balance?.onHand ?? new Prisma.Decimal(0);
@@ -558,7 +560,7 @@ export async function getPosCatalog() {
       barcode: product.barcode,
       name: product.name,
       unit: product.unit,
-      available: onHand.sub(reserved).toString(),
+      available: availableToSell(product, store.id, onHand, reserved).toString(),
     };
   });
 }

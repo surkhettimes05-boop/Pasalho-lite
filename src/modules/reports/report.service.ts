@@ -1,3 +1,4 @@
+import { saleableLots } from "@/modules/inventory/lots";
 import {
   CashMovementEffect,
   CashMovementType,
@@ -103,6 +104,7 @@ async function currentInventory() {
     }),
   ]);
 
+  const availableToSell = await saleableLots(prisma);
   const rows = products.flatMap((product) =>
     locations.map((location) => {
       const balance = product.stockBalances.find(
@@ -110,7 +112,7 @@ async function currentInventory() {
       );
       const onHand = balance?.onHand ?? new Prisma.Decimal(0);
       const reserved = balance?.reserved ?? new Prisma.Decimal(0);
-      const available = onHand.sub(reserved);
+      const available = availableToSell(product, location.id, onHand, reserved);
       const minimum =
         location.type === LocationType.WAREHOUSE
           ? product.warehouseMinStock

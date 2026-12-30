@@ -5,6 +5,7 @@ import {
   PurchaseReceiptStatus,
   Role,
 } from "@/generated/prisma/client";
+import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
@@ -20,11 +21,17 @@ function toComparableItems(
     productId: string;
     quantity: Prisma.Decimal | string;
     unitCost: Prisma.Decimal | string;
+    freeQuantity?: Prisma.Decimal | string;
+    lotCode?: string | null;
+    expiresOn?: Date | string | null;
   }>,
 ) {
   return items
     .map((item) => ({
       productId: item.productId,
+      lotCode: item.lotCode ?? null,
+      expiresOn: item.expiresOn instanceof Date ? item.expiresOn.toISOString().slice(0, 10) : item.expiresOn ?? null,
+      freeQuantity: new Prisma.Decimal(item.freeQuantity ?? 0).toString(),
       quantity:
         item.quantity instanceof Prisma.Decimal
           ? item.quantity.toString()
@@ -182,34 +189,49 @@ export async function postPurchaseReceipt(
           });
           const previousQuantity = balanceBefore?.onHand ?? new Prisma.Decimal(0);
           const previousAverageCost = balanceBefore?.averageUnitCost ?? null;
+          const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
+          const freeQuantity = new Prisma.Decimal(item.freeQuantity ?? 0);
+          const received = quantity.add(freeQuantity);
+          const expiresOn = item.expiresOn ? parseOperatingDate(item.expiresOn) : null;
+          if (product.trackLots || item.lotCode || item.expiresOn) {
+            if (!item.lotCode || !expiresOn || !item.expiresOn || item.expiresOn <= getNepalOperatingDateKey(now) ||
+                (!product.trackLots && !previousQuantity.isZero())) {
+              throw new BusinessError("LOT_REQUIRED", "A valid lot and future expiry are required. Start at zero stock.");
+            }
+            if (!product.trackLots) await tx.product.update({ where: { id: product.id }, data: { trackLots: true } });
+          }
           await tx.purchaseReceiptItem.create({
             data: {
               purchaseReceiptId: receipt.id,
               productId: item.productId,
-              quantity,
+              quantity, freeQuantity, lotCode: item.lotCode, expiresOn,
               unitCost,
               lineTotal,
             },
           });
 
-          await recordPhysicalInventoryMovement(tx, {
+          const posted = await recordPhysicalInventoryMovement(tx, {
             productId: item.productId,
             locationId: store.id,
             type: InventoryMovementType.PURCHASE_RECEIPT,
-            quantityDelta: quantity,
+            quantityDelta: received,
             referenceType: "PURCHASE_RECEIPT",
             referenceId: receipt.id,
             idempotencyKey: `${parsed.idempotencyKey}:${item.productId}`,
             reason: `Receipt ${receipt.receiptNumber}`,
             actorUserId: actor.id,
           });
+          if (item.lotCode && expiresOn) await tx.stockLot.create({ data: {
+            productId: item.productId, locationId: store.id, movementId: posted.movement.id,
+            code: item.lotCode, expiresOn, remaining: received,
+          } });
           await applyInboundAverageUnitCost(tx, {
             productId: item.productId,
             locationId: store.id,
             previousQuantity,
             previousAverageUnitCost: previousAverageCost,
-            incomingQuantity: quantity,
-            incomingUnitCost: unitCost,
+            incomingQuantity: received,
+            incomingUnitCost: lineTotal.div(received),
           });
         }
 

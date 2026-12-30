@@ -189,7 +189,7 @@ export function ReceiveStockForm({
               </div>
 
               <label>
-                Quantity
+                Paid quantity
                 <input
                   name={`quantity_${index}`}
                   inputMode="decimal"
@@ -214,6 +214,13 @@ export function ReceiveStockForm({
                 />
               </label>
 
+              <details key={product?.id ?? "unselected"}>
+                <summary>Bonus units / lot</summary>
+                <label>Free units<input name={`freeQuantity_${index}`} inputMode="decimal" placeholder="0" /></label>
+                <label>Lot code<input name={`lotCode_${index}`} maxLength={60} /></label>
+                <label>Expiry<input type="date" name={`expiresOn_${index}`} /></label>
+                <small>Enter both lot fields to start expiry tracking at zero stock. One lot per SKU per receipt. Tracked products require online billing.</small>
+              </details>
               <button
                 className="link-button danger-link"
                 type="button"

@@ -1,9 +1,11 @@
+import { saleableLots } from "@/modules/inventory/lots";
 import {
   InventoryMovementType,
   Prisma,
   Role,
 } from "@/generated/prisma/client";
 import type { SessionUser } from "@/lib/auth/session";
+import { allocateLots } from "./lots";
 import { assertRole } from "@/lib/auth/authorization";
 import { BusinessError } from "@/lib/business-error";
 import { prisma } from "@/lib/db";
@@ -72,6 +74,9 @@ export async function adjustInventory(
         throw new BusinessError("LOCATION_NOT_FOUND", "Active location not found.");
       }
 
+      if (product.trackLots && delta.gt(0)) {
+        throw new BusinessError("LOT_REQUIRED", "Receive tracked goods with lot details.");
+      }
       const currentOnHand = balance?.onHand ?? new Prisma.Decimal(0);
       const currentReserved = balance?.reserved ?? new Prisma.Decimal(0);
       const nextOnHand = currentOnHand.add(delta);
@@ -106,6 +111,9 @@ export async function adjustInventory(
         },
       });
 
+      if (product.trackLots) await allocateLots(tx, {
+        productId: parsed.productId, locationId: parsed.locationId,
+      }, movement.id, delta.abs(), currentReserved, true);
       await tx.stockBalance.upsert({
         where: {
           productId_locationId: {
@@ -212,6 +220,7 @@ export async function getInventoryRows({
     }),
   ]);
 
+  const availableToSell = await saleableLots(prisma);
   const rows = products.flatMap((product) =>
     locations.map((location) => {
       const balance = product.stockBalances.find(
@@ -231,7 +240,7 @@ export async function getInventoryRows({
         locationType: location.type,
         onHand,
         reserved,
-        available: onHand.sub(reserved),
+        available: availableToSell(product, location.id, onHand, reserved),
         minimumStock:
           location.type === "WAREHOUSE"
             ? product.warehouseMinStock
@@ -453,6 +462,18 @@ export async function recordPhysicalInventoryMovement(
     },
   });
 
+  if (input.type !== InventoryMovementType.PURCHASE_RECEIPT) {
+    const product = await tx.product.findUniqueOrThrow({ where: { id: input.productId }, select: { trackLots: true } });
+    if (product.trackLots) {
+      const stock = { productId: input.productId, locationId: input.locationId };
+      if (input.quantityDelta.lt(0)) {
+        await allocateLots(tx, stock, movement.id, input.quantityDelta.abs(), currentReserved);
+      } else {
+        await tx.stockLot.create({ data: { ...stock, movementId: movement.id,
+          code: "QUARANTINE", remaining: input.quantityDelta, quarantined: true } });
+      }
+    }
+  }
   await tx.stockBalance.upsert({
     where: {
       productId_locationId: {
@@ -583,7 +604,7 @@ export async function applyInboundAverageUnitCost(
           .mul(input.previousAverageUnitCost)
           .add(input.incomingQuantity.mul(input.incomingUnitCost))
           .div(input.previousQuantity.add(input.incomingQuantity))
-          .toDecimalPlaces(2);
+          .toDecimalPlaces(8);
 
   await tx.stockBalance.update({
     where: {

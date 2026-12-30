@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Role } from "@/generated/prisma/client";
@@ -54,6 +55,12 @@ export default async function PosReceiptPage({
   }
 
   const { sale, payment, loyaltyTransaction } = result;
+  const allocations = await prisma.$queryRaw<{productId:string; code:string; units:string}[]>`
+    SELECT m."productId", l.code, u.quantity::text AS units
+    FROM "InventoryMovement" m JOIN "LotUse" u ON u."movementId"=m.id
+    JOIN "StockLot" l ON l.id=u."lotId"
+    WHERE m."referenceId"=${sale.id} AND m.type='POS_SALE'
+    ORDER BY l."expiresOn", l.id`;
 
   return (
     <div className="page-stack receipt-page">
@@ -156,6 +163,8 @@ export default async function PosReceiptPage({
                   <td>
                     <strong>{item.productNameSnapshot}</strong>
                     <small>{item.skuSnapshot}</small>
+                    {allocations.filter(a => a.productId === item.productId).map((a,i) =>
+                      <small key={i}> · Lot {a.code} × {a.units}</small>)}
                   </td>
                   <td>{item.quantity.toString()}</td>
                   <td>

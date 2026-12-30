@@ -14,6 +14,8 @@ import { getPosCatalog, getSalePage } from "@/modules/pos/pos.service";
 
 const errors: Record<string, string> = {
   STORE_NOT_FOUND: "The Pasalho Store location is unavailable.",
+  CASH_DAY_CLOSED: "The day is closed. Ask the owner to review it before billing.",
+  LOT_UNAVAILABLE: "Not enough unexpired stock. Refresh the catalogue.",
   PRODUCT_NOT_AVAILABLE: "One or more products cannot be sold.",
   CUSTOMER_NOT_AVAILABLE: "The selected customer is unavailable.",
   INSUFFICIENT_STOCK: "Store available stock is insufficient for this sale.",

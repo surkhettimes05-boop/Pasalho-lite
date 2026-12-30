@@ -15,6 +15,9 @@ const receiptItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: quantityString,
   unitCost: moneyString,
+  freeQuantity: z.string().trim().regex(/^\d{1,10}(?:\.\d{1,3})?$/).optional(),
+  lotCode: z.string().trim().min(1).max(60).optional(),
+  expiresOn: z.iso.date().optional(),
 });
 
 export const postReceiptInputSchema = z

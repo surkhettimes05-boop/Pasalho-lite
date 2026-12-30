@@ -1,3 +1,4 @@
+import { saleableLots } from "@/modules/inventory/lots";
 import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
 import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
 import {
@@ -13,6 +14,7 @@ import {
   ReservationStatus,
   Role,
 } from "@/generated/prisma/client";
+import { eligibleLots } from "@/modules/inventory/lots";
 import { assertRole } from "@/lib/auth/authorization";
 import type { SessionUser } from "@/lib/auth/session";
 import { BusinessError } from "@/lib/business-error";
@@ -426,6 +428,8 @@ export async function confirmCustomerOrder(
             );
           }
 
+          const sku = await tx.product.findUniqueOrThrow({ where: { id: item.productId }, select: { trackLots: true } });
+          if (sku.trackLots) await eligibleLots(tx, { productId: item.productId, locationId: order.storeLocationId }, reserved.add(item.quantity));
           await tx.inventoryReservation.create({
             data: {
               productId: item.productId,
@@ -998,6 +1002,7 @@ export async function getOrderCatalog() {
     },
   });
 
+  const availableToSell = await saleableLots(prisma);
   return products.map((product) => {
     const balance = product.stockBalances[0];
     const onHand = balance?.onHand ?? new Prisma.Decimal(0);
@@ -1010,7 +1015,7 @@ export async function getOrderCatalog() {
       name: product.name,
       unit: product.unit,
       sellingPrice: Number(product.sellingPrice.toString()).toFixed(2),
-      available: onHand.sub(reserved).toString(),
+      available: availableToSell(product, store.id, onHand, reserved).toString(),
     };
   });
 }

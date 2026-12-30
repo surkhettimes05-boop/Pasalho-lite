@@ -12,6 +12,7 @@ import { formatNepalDateTime } from "@/lib/time";
 import { getReceiptPage } from "@/modules/receiving/receipt.service";
 
 const errors: Record<string, string> = {
+  LOT_REQUIRED: "Enter a lot and future expiry together. Start tracking only with zero units on hand.",
   SUPPLIER_NOT_FOUND: "Select an active supplier.",
   STORE_NOT_FOUND: "The store is unavailable.",
   PRODUCT_NOT_AVAILABLE:

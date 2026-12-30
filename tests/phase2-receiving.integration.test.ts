@@ -344,3 +344,31 @@ describe("Phase 2 direct store receiving", () => {
     expect(movements[0].location.code).toBe("STORE_MAIN");
   });
 });
+
+it("uses bonus stock for effective cost, consumes earliest expiry and blocks expired lots", async () => {
+  const { finalizeSale } = await import("@/modules/pos/pos.service");
+  const product = await createProduct(owner, { sku: `LOT-${suffix}`, barcode: "", name: "Tracked cream",
+    category: "Cosmetics", unit: "pcs", costPrice: "500", sellingPrice: "600", mrp: "700",
+    warehouseMinStock: "0", storeMinStock: "0", active: true });
+  const receive = (code: string, date: string, bonus: string) => postPurchaseReceipt(owner, {
+    supplierId, supplierReference: code, notes: "", idempotencyKey: `lot-${code}-${suffix}`,
+    items: [{ productId: product.id, quantity: "100", unitCost: "500", freeQuantity: bonus, lotCode: code, expiresOn: date }],
+  });
+  await receive("later", "2099-01-01", "10");
+  await receive("later", "2099-01-01", "10");
+  await expect(receive("later", "2099-01-01", "1")).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  const balance = await prisma.stockBalance.findFirstOrThrow({ where: { productId: product.id } });
+  expect(balance.onHand.toString()).toBe("110");
+  expect(balance.averageUnitCost?.mul(110).toFixed(2)).toBe("50000.00");
+  await receive("first", "2098-01-01", "0");
+  const sell = (key: string) => finalizeSale(owner, {
+    paymentMethod: "CASH", items: [{ productId: product.id, quantity: "101" }],
+    idempotencyKey: `lot-sale-${suffix}-${key}`,
+  });
+  await sell("ok");
+  const lots = await prisma.stockLot.findMany({where:{productId:product.id},orderBy:{expiresOn:"asc"}});
+  expect(lots.map(x=>x.remaining.toString())).toEqual(["0","109"]);
+  await prisma.stockLot.update({ where: {id:lots[1].id},data:{expiresOn:new Date("2020-01-01")} });
+  await expect(sell("expired")).rejects.toMatchObject({code:"LOT_UNAVAILABLE"});
+  expect(await prisma.sale.count({where:{idempotencyKey:`lot-sale-${suffix}-expired`}})).toBe(0);
+});

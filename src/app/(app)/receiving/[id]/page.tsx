@@ -117,7 +117,7 @@ export default async function ReceiptDetailPage({
               <tr>
                 <th>SKU</th>
                 <th>Product</th>
-                <th>Quantity</th>
+                <th>Paid + free / lot</th>
                 <th>Unit cost</th>
                 <th>Line total</th>
               </tr>
@@ -128,7 +128,8 @@ export default async function ReceiptDetailPage({
                   <td>{item.product.sku}</td>
                   <td>{item.product.name}</td>
                   <td>
-                    {item.quantity.toString()} {item.product.unit}
+                    {item.quantity.toString()} + {item.freeQuantity.toString()} {item.product.unit}
+                    {item.lotCode && <small> · {item.lotCode} · {item.expiresOn?.toISOString().slice(0, 10)}</small>}
                   </td>
                   <td>Rs {item.unitCost.toFixed(2)}</td>
                   <td>Rs {item.lineTotal.toFixed(2)}</td>

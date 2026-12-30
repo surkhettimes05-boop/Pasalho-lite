@@ -66,7 +66,7 @@ export async function getProvisionCandidates(actor: SessionUser) {
   if (!store) throw new BusinessError("STORE_NOT_FOUND", "Store unavailable.");
   const catalog = await getOfflineRegularPriceCatalog(actor);
   const [products, cashiers] = await Promise.all([
-    prisma.product.findMany({ where: { active: true }, include: { stockBalances: { where: { locationId: store.id } } }, orderBy: { name: "asc" } }),
+    prisma.product.findMany({ where: { active: true, trackLots: false }, include: { stockBalances: { where: { locationId: store.id } } }, orderBy: { name: "asc" } }),
     prisma.user.findMany({ where: { active: true, role: { in: [Role.OWNER_ADMIN, Role.CASHIER_STORE] } }, select: { email: true, name: true }, orderBy: { name: "asc" } }),
   ]);
   const skuCounts = new Map<string, number>();
@@ -208,6 +208,7 @@ export async function ingestOfflineSale(actor: SessionUser, input: unknown) {
         const products = await tx.product.findMany({ where: { id: { in: sale.items.map((item) => item.productId) } }, include: { stockBalances: { where: { locationId: snapshot.storeId } } } });
         const currentById = new Map(products.map((product) => [product.id, product]));
         if (!reason && sale.items.some((item) => !currentById.get(item.productId)?.active)) reason = "PRODUCT_DEACTIVATED";
+        if (!reason && products.some((p) => p.trackLots)) reason = "LOT_REVIEW_REQUIRED";
         let status = reason ? "REQUIRES_REVIEW" : "SYNCED";
         if (!reason && sale.items.some((item) => {
           const balance = currentById.get(item.productId)?.stockBalances[0];
@@ -296,7 +297,7 @@ export async function resolveOfflineSubmission(actor: SessionUser, input: unknow
             const product = byId.get(item.productId);
             const approved = snapshot.products.find((candidate) => candidate.productId === item.productId);
             const balance = product?.stockBalances[0];
-            return !product?.active || !approved || approved.priceCents !== item.priceCents || !balance || balance.onHand.sub(balance.reserved).lessThan(item.quantity);
+            return !product?.active || product.trackLots || !approved || approved.priceCents !== item.priceCents || !balance || balance.onHand.sub(balance.reserved).lessThan(item.quantity);
           })) throw new BusinessError("OFFLINE_STOCK_OR_PRICE_UNRESOLVED", "Reconcile and adjust physical stock through the inventory workflow before posting the original sale.");
           const posted = await postOfflineSale(tx, sale, snapshot, submission.terminal.cashierUserId, actor.id, byId, true);
           saleId = posted.id;
