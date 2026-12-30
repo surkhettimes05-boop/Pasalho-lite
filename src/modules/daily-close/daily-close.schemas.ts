@@ -9,6 +9,8 @@ const nonNegativeMoney = z
 export const closeDailyInputSchema = z.object({
   operatingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   actualCash: nonNegativeMoney,
+  pieces: z.array(z.number().int().min(0).max(999999)).length(9).optional(),
+  terminalChecks: z.array(z.string().min(1).max(200)).optional(),
   notes: z
     .string()
     .trim()

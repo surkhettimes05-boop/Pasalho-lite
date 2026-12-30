@@ -78,6 +78,7 @@ export default async function PosPage({
       ) : null}
 
       <PosRegister
+        cashierId={actor.id}
         products={products}
         idempotencyKey={randomUUID()}
         action={finalizeSaleAction}

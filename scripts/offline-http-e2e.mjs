@@ -72,7 +72,7 @@ try {
   delete appEnvironment.MODERN_PRICING_API_URL;
   delete appEnvironment.MODERN_PRICING_SERVICE_TOKEN;
   delete appEnvironment.MODERN_PRICING_STORE_REFERENCE;
-  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(appPort)], { env: appEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", process.env.E2E_BUILT === "1" ? "start" : "dev", "--hostname", "127.0.0.1", "-p", String(appPort)], { env: appEnvironment, stdio: ["ignore", "pipe", "pipe"] });
   let appLog = "";
   app.stdout.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-4000); });
   app.stderr.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-4000); });

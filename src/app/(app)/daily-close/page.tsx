@@ -1,3 +1,5 @@
+import { CashCount } from "@/components/cash-count";
+import { prisma } from "@/lib/db";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { Role } from "@/generated/prisma/client";
@@ -12,6 +14,8 @@ import {
 } from "@/modules/daily-close/daily-close.service";
 
 const errors: Record<string, string> = {
+  OFFLINE_CASH_UNRESOLVED: "Resolve pending offline receipts before closing.",
+  TERMINAL_CHECK_REQUIRED: "Confirm all active registers have synchronized, then retry.",
   DAILY_CLOSE_ALREADY_EXISTS:
     "This operating date already has an active CLOSED record.",
   VARIANCE_NOTE_REQUIRED:
@@ -39,6 +43,10 @@ export default async function DailyClosePage({
     getDailyClosePage(1, 30),
   ]);
   const s = preview.snapshot;
+  const terminals = await prisma.offlineTerminal.findMany({
+    where: { storeLocationId: preview.store.id, revokedAt: null },
+    select: { id: true, cashier: { select: { name: true } } },
+  });
 
   return (
     <div className="page-stack">
@@ -152,15 +160,15 @@ export default async function DailyClosePage({
               name="idempotencyKey"
               value={randomUUID()}
             />
-            <label>
-              Actual physical cash (Rs)
-              <input
-                name="actualCash"
-                inputMode="decimal"
-                required
-                placeholder={s.expectedCash.toFixed(2)}
-              />
-            </label>
+            <CashCount />
+            {terminals.length > 0 && <fieldset className="span-2">
+              <legend>Check each offline terminal before closing</legend>
+              <p>Confirm zero pending receipts on the device. If a terminal is missing, contact the owner.</p>
+              {terminals.map(t=><label key={t.id}>
+                <input required type="checkbox" name="checkedTerminal" value={t.id}/>
+                {t.cashier.name} · {t.id} · synced
+              </label>)}
+            </fieldset>}
             <label className="span-2">
               Variance note
               <textarea

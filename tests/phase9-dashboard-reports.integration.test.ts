@@ -703,3 +703,11 @@ describe("Phase 9 dashboard and reports", () => {
     expect(after).toEqual(before);
   });
 });
+
+it("restricts cost exceptions to the owner and withholds incomplete margins", async () => {
+  const { ownerReview } = await import("@/modules/reports/owner-review");
+  await expect(ownerReview(Role.CASHIER_STORE, dateKey, dateKey)).rejects.toMatchObject({code:"UNAUTHORIZED_ACTION"});
+  const review = await ownerReview(Role.OWNER_ADMIN, dateKey, dateKey);
+  expect(review.summary.missing).toBeGreaterThan(0);
+  expect(review.margin).toBeNull();
+});

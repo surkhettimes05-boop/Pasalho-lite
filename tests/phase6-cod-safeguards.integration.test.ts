@@ -12,6 +12,8 @@ import {
   confirmCustomerOrder,
   createCustomerOrder,
   dispatchCustomerOrder,
+  deliverCustomerOrder,
+  packCustomerOrder,
 } from "@/modules/orders/order.service";
 import { createProduct } from "@/modules/products/product.service";
 import { postPurchaseReceipt } from "@/modules/receiving/receipt.service";
@@ -243,6 +245,16 @@ describe("Phase 6 COD safeguards", () => {
       },
     });
     expect(payment.amount.toFixed(2)).toBe("105.00");
+    const { processReturn } = await import("@/modules/returns/return.service");
+    for (const transition of [confirmCustomerOrder, packCustomerOrder, dispatchCustomerOrder, deliverCustomerOrder]) {
+      await transition(cashier, order.id, {idempotencyKey: randomUUID()});
+    }
+    const refund = await processReturn(cashier, {
+      sourceType: "CUSTOMER_ORDER", sourceId: order.id, idempotencyKey: randomUUID(),
+      reason: "Return discounted product", items: [{ originalLineId: order.items[0].id,
+        quantity: "1", physicallyReturned: true, restockQuantity: "1" }],
+    });
+    expect(refund.refundAmount.toFixed(2)).toBe("95.00");
   });
 
   it("rejects state skipping from NEW directly to dispatch", async () => {

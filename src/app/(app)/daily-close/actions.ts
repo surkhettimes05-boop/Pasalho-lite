@@ -29,6 +29,10 @@ export async function closeOperatingDayAction(formData: FormData) {
     const close = await closeOperatingDay(user, {
       operatingDate,
       actualCash: value(formData, "actualCash"),
+      terminalChecks: formData.getAll("checkedTerminal").map(String),
+      pieces: value(formData, "counting") === "yes"
+        ? [1000,500,100,50,20,10,5,2,1].map(unit=>Number(value(formData, "pieces_" + unit)))
+        : undefined,
       notes: value(formData, "notes"),
       idempotencyKey: value(formData, "idempotencyKey"),
     });

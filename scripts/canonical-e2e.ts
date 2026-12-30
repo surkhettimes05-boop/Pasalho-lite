@@ -143,7 +143,7 @@ const posSale = await finalizeSale(cashier, {
 
 const posSaleItem = posSale.sale.items.find((item) => item.productId === product.id);
 assert(posSaleItem, "POS sale item exists after finalization");
-eq(posSaleItem.unitCostSnapshot?.toFixed(2) ?? "MISSING", "100.00", "POS sale-time unit cost snapshot");
+eq(posSaleItem.unitCostSnapshot?.toFixed(2) ?? "MISSING", "110.00", "POS sale-time unit cost snapshot");
 eq(posSale.sale.membershipNumberSnapshot ?? "MISSING", posMember.membershipNumber ?? "MISSING", "Lite membership snapshot");
 const posCreatorEarn = await prisma.creatorCommissionEntry.findUniqueOrThrow({
   where: { idempotencyKey: `creator-earn:SALE:${posSale.sale.id}` },

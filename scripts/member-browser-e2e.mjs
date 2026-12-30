@@ -76,7 +76,7 @@ try {
   delete appEnvironment.MODERN_PRICING_API_URL;
   delete appEnvironment.MODERN_PRICING_SERVICE_TOKEN;
   delete appEnvironment.MODERN_PRICING_STORE_REFERENCE;
-  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
+  app = spawn(process.execPath, ["node_modules/next/dist/bin/next", process.env.E2E_BUILT === "1" ? "start" : "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
     env: appEnvironment, stdio: ["ignore", "pipe", "pipe"],
   });
   app.stdout.on("data", (chunk) => { appLog = (appLog + chunk.toString()).slice(-4000); });
@@ -84,7 +84,7 @@ try {
   await waitForApp();
 
   const edgePath = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
-  browser = await chromium.launch({ executablePath: edgePath });
+  browser = await chromium.launch({ executablePath: process.env.E2E_CHROMIUM_PATH || edgePath });
   const page = await browser.newPage({ baseURL: base });
   page.setDefaultTimeout(60_000);
   await page.goto("/login");
@@ -93,6 +93,19 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await check(page).toHaveURL(base + "/");
 
+  await page.goto("/pos");
+  const scan = page.getByLabel("Scan barcode or search products");
+  await scan.fill(product.sku);
+  await scan.press("Enter");
+  await page.getByRole("button", { name: "Hold cart" }).click();
+  await check(page.getByText("Cart is empty")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Resume held cart" }).click();
+  await check(page.getByText(/Cart restored/)).toBeVisible();
+  await page.goto("/daily-close");
+  await page.getByLabel("Count cash by denomination").check();
+  await page.getByLabel("Rs 500 × pieces").fill("3");
+  await check(page.getByText("Counted Rs 1500.00")).toBeVisible();
   await page.goto("/member-pricing");
   await check(page.getByRole("heading", { name: "Lite membership, prices and creators" })).toBeVisible();
   await page.locator('input[name="code"]').fill(creatorCode);
@@ -133,7 +146,7 @@ try {
   if (commission.amount.toFixed(2) !== "9.00") throw new Error("Browser enrollment did not produce NPR 9 creator commission.");
   await page.reload();
   await check(page.getByRole("row", { name: new RegExp(creatorCode) })).toContainText("9.00");
-  console.log("BROWSER MEMBER E2E PASS: Edge owner login, creator, verified member, NPR 900 price, sale and NPR 9 commission.");
+  console.log("BROWSER MEMBER E2E PASS: Chromium owner login, creator, verified member, NPR 900 price, sale and NPR 9 commission.");
 } finally {
   if (browser) await browser.close();
   if (app) {

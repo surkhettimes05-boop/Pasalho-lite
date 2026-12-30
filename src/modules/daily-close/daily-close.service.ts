@@ -239,6 +239,10 @@ export async function closeOperatingDay(
 
   const operatingDate = parseOperatingDate(parsed.operatingDate);
   const actualCash = new Prisma.Decimal(parsed.actualCash);
+  if (parsed.pieces) {
+    const counted = parsed.pieces.reduce((sum,n,i) => sum + n * [1000,500,100,50,20,10,5,2,1][i], 0);
+    if (!actualCash.eq(counted)) throw new BusinessError("INVALID_DAILY_CLOSE", "Cash count does not match.");
+  }
 
   const replay = await prisma.dailyClose.findUnique({
     where: { closeIdempotencyKey: parsed.idempotencyKey },
@@ -300,6 +304,13 @@ export async function closeOperatingDay(
           );
         }
 
+        const terminals = await tx.offlineTerminal.findMany({
+          where: { storeLocationId: store.id, revokedAt: null, createdAt: { lt: dayBounds.end } },
+          select: { id: true },
+        });
+        if (terminals.some(t => !parsed.terminalChecks?.includes(t.id))) {
+          throw new BusinessError("TERMINAL_CHECK_REQUIRED", "Confirm every active terminal has synced.");
+        }
         const snapshot = await calculateSnapshot(
           tx,
           parsed.operatingDate,
@@ -343,6 +354,7 @@ export async function closeOperatingDay(
           data: {
             actorUserId: actor.id,
             action: "DAILY_CLOSE_COMPLETED",
+            metadata: { denominationCounts: parsed.pieces ?? null, terminalChecks: terminals.map(t=>t.id) },
             entityType: "DailyClose",
             entityId: close.id,
             afterData: {

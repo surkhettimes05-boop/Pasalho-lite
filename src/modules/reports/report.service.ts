@@ -632,7 +632,7 @@ export async function getReportsData(
   }
 
   for (const order of deliveredOrders) {
-    for (const line of order.items) addSkuLine(line);
+    for (const line of order.items) addSkuLine({ ...line, lineTotal: line.lineTotal.add(line.discountAmount) });
   }
 
   const skuSales = Array.from(skuMap.values()).sort((a, b) =>

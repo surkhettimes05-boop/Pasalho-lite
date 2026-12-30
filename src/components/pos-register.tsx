@@ -56,6 +56,7 @@ function membershipStatusLabel(
 
 export function PosRegister({
   products,
+  cashierId,
   idempotencyKey,
   action,
   quotePricing,
@@ -63,6 +64,7 @@ export function PosRegister({
   createCustomer,
 }: {
   products: PosProduct[];
+  cashierId: string;
   idempotencyKey: string;
   action: (formData: FormData) => void | Promise<void>;
   quotePricing: (input: {
@@ -76,6 +78,8 @@ export function PosRegister({
   }) => Promise<CustomerActionResult>;
 }) {
   const [query, setQuery] = useState("");
+  const storageKey = "pasalho.held.v1." + cashierId;
+  const [holdNotice, setHoldNotice] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>("CASH");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -256,6 +260,34 @@ export function PosRegister({
     setPricingMessage("");
   }
 
+  // One anonymous draft per cashier and tab. Never persist a quote or a payment.
+  function holdOrResume() {
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      if (cart.length) {
+        if (stored) return setHoldNotice("A cart is already held. Finish this sale before resuming it.");
+        sessionStorage.setItem(storageKey, JSON.stringify(cart));
+        setCart([]);
+        setQuery("");
+        setHoldNotice("Held in this tab. Stock is not reserved. Resume before closing the tab.");
+      } else {
+        if (!stored) return setHoldNotice("No cart is held in this tab.");
+        const lines: CartLine[] = JSON.parse(stored);
+        if (!Array.isArray(lines) || !lines.length || lines.length > 100 ||
+            lines.some(l => !productById.has(l.productId) || typeof l.quantity !== "string")) {
+          return setHoldNotice("The held products are unavailable. Discard the hold and rescan.");
+        }
+        sessionStorage.removeItem(storageKey);
+        setCart(lines);
+        setHoldNotice("Cart restored. Verify quantities and current prices before payment.");
+      }
+      clearCustomer();
+      setPaymentMethod("CASH");
+    } catch {
+      setHoldNotice("Unable to access this tab’s held cart. Check browser storage.");
+    }
+  }
+
   function addProduct(product: PosProduct) {
     if (Number(product.available) <= 0) {
       return;
@@ -403,6 +435,19 @@ export function PosRegister({
           <span className="status-badge">{cart.length} SKU(s)</span>
         </div>
 
+        <div>
+          <button type="button" className="secondary-light-button" onClick={holdOrResume}
+            disabled={customerBusy || pricingBusy || !!selectedCustomer}>
+            {cart.length ? "Hold cart" : "Resume held cart"}
+          </button>
+          {!cart.length && <button type="button" className="link-button" onClick={()=>{
+            if (window.confirm("Discard this tab’s held cart?")) {
+              sessionStorage.removeItem(storageKey);
+              setHoldNotice("Held cart cleared.");
+            }
+          }}>Discard hold</button>}
+          <small role="status">{selectedCustomer ? "Remove the customer before holding or resuming." : holdNotice}</small>
+        </div>
         <div className="pos-customer-box">
           <div className="panel-heading">
             <div>

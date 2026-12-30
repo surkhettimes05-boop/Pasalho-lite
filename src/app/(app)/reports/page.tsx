@@ -1,3 +1,4 @@
+import { ownerReview } from "@/modules/reports/owner-review";
 import Link from "next/link";
 import { requireCurrentUser } from "@/lib/auth/current-user";
 import {
@@ -44,6 +45,8 @@ export default async function ReportsPage({
     });
   }
 
+  const owner = user.role === "OWNER_ADMIN"
+    ? await ownerReview(user.role, data.startDateKey, data.endDateKey) : null;
   return (
     <div className="page-stack">
       <header className="page-header">
@@ -68,6 +71,28 @@ export default async function ReportsPage({
           </button>
         </form>
       </header>
+
+      {owner && <section className="panel">
+        <p className="eyebrow">Owner review · selected period</p>
+        <h3>Merchandise after refunds</h3>
+        <div className="report-value-list">
+          <div><span>Net merchandise</span><strong>{money(owner.summary.net)}</strong></div>
+          <div><span>Recorded cost</span><strong>{money(owner.summary.cost)}</strong></div>
+          <div><span>Gross contribution</span><strong>{owner.margin ? money(owner.margin) : "Review costs"}</strong></div>
+        </div>
+        <p className="muted">Excludes delivery and overhead. Contribution is withheld for missing costs ({owner.summary.missing} lines) or offline estimates ({owner.summary.provisional} lines).</p>
+        <h3>Current exceptions · all dates</h3>
+        <ul>{Object.entries(owner.issues).map(([name,count])=><li key={name}>{name} · {count}</li>)}</ul>
+        <h3>Stock to review · first 100 lots</h3>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr><th>SKU</th><th>Lot</th><th>Supplier</th><th>Units</th><th>Expiry</th><th>Action window</th></tr></thead>
+          <tbody>{owner.lots.map((l,i)=><tr key={i}>
+            <td>{l.sku}</td><td>{l.code}</td><td>{l.supplier ?? "—"}</td>
+            <td>{l.units}</td><td>{l.expiry ?? "—"}</td><td>{l.state}</td>
+          </tr>)}</tbody>
+        </table></div>
+        {!owner.lots.length && <p>No quarantined lots or expiry dates within 90 days.</p>}
+      </section>}
 
       {rangeError ? (
         <p className="error-message" role="alert">

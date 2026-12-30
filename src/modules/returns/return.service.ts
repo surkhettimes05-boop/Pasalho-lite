@@ -174,7 +174,11 @@ async function loadSource(
     discountTotal: order.discountTotal,
     status: order.status,
     paymentStatus: order.paymentStatus,
-    lines: order.items,
+    // POS stores the regular line total. COD stores the discounted total.
+    // Normalize to gross before the shared proportional refund calculation.
+    lines: order.items.map(item => ({
+      ...item, lineTotal: item.lineTotal.add(item.discountAmount),
+    })),
   };
 }
 
