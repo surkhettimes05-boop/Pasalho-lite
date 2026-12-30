@@ -137,9 +137,21 @@ export class DesktopLedger {
     this.db.prepare('INSERT INTO snapshot VALUES (?,?,?,?)').run(snapshot.id, snapshot.terminalId, JSON.stringify(snapshot), new Date().toISOString());
   }
 
+  recordPrint(id) {
+    if (!this.privateKey) throw new Error('Unlock the terminal before printing.');
+    const duplicate = !!this.db.prepare("SELECT 1 FROM audit WHERE sale_id=? AND event='PRINT_REQUESTED'").get(id);
+    this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(), id, 'PRINT_REQUESTED', JSON.stringify({duplicate}), new Date().toISOString());
+    return duplicate;
+  }
+
   status() {
+    const health = this.db.prepare(`SELECT
+      MIN(CASE WHEN o.state='PENDING_SYNC' THEN s.created_at END) AS oldest,
+      MAX(CASE WHEN o.state IN ('SYNCED','REFUNDED') THEN o.updated_at END) AS lastSync,
+      COUNT(CASE WHEN o.state IN ('CONFLICT','REQUIRES_REVIEW') THEN 1 END) AS reviews
+      FROM outbox o JOIN sale s ON s.id=o.sale_id`).get();
     const counts = this.db.prepare('SELECT state, COUNT(*) AS count FROM outbox GROUP BY state').all();
-    return { provisioned: !!this.snapshot(), unlocked: !!this.privateKey, snapshot: this.snapshot(), counts, sales: this.history() };
+    return { health, provisioned: !!this.snapshot(), unlocked: !!this.privateKey, snapshot: this.snapshot(), counts, sales: this.history() };
   }
 
   history() {

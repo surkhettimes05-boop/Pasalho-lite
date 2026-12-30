@@ -884,3 +884,22 @@ model SupplierSettlement {
   createdAt DateTime @default(now())
   @@unique([receiptId, reference])
 }
+
+model CashierShift {
+  id String @id @default(uuid())
+  storeId String
+  register String
+  day DateTime @db.Date
+  cashierId String
+  startedAt DateTime @default(now())
+  opening Decimal @db.Decimal(14,2)
+  baseline Decimal @db.Decimal(14,2)
+  endedAt DateTime?
+  counted Decimal? @db.Decimal(14,2)
+  expected Decimal? @db.Decimal(14,2)
+  pieces Json?
+  reason String?
+  approvedBy String?
+  approvedAt DateTime?
+  @@index([storeId, day, startedAt])
+}

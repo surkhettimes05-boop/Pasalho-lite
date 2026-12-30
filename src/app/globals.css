@@ -1869,3 +1869,18 @@ button:disabled,
     border-top: 1px solid var(--line);
   }
 }
+
+@media print {
+  body:not(.original-print) .receipt-paper::before {
+    content: "DUPLICATE COPY";
+    display: block;
+    text-align: center;
+    font-weight: bold;
+  }
+  .receipt-paper { width: 72mm; font-size: 10pt; overflow-wrap: anywhere; }
+  .receipt-paper .table-wrap { overflow: visible; }
+  .receipt-paper table { width: 100%; min-width: 0; table-layout: fixed; }
+  .receipt-paper td, .receipt-paper th { font-size: 8pt; padding: 1mm; white-space: normal; }
+  .receipt-paper tr { break-inside: avoid; }
+  .receipt-paper .no-print { display: none !important; }
+}

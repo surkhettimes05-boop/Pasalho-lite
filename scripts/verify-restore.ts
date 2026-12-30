@@ -11,6 +11,7 @@ if (!sourceUrl || !restoreUrl) {
 
 const tables = [
   "User",
+  "CashierShift",
   "Location",
   "Product",
   "StockBalance",
@@ -64,6 +65,9 @@ async function snapshot(connectionString: string) {
 
     const integrity = await client.query(`
       SELECT
+        COALESCE((SELECT SUM(counted) FROM "CashierShift"), 0)::text AS drawer_counted,
+        COALESCE((SELECT SUM(expected) FROM "CashierShift"), 0)::text AS drawer_expected,
+        (SELECT COUNT(*) FROM "CashierShift" WHERE "approvedAt" IS NULL)::int AS pending_shifts,
         COALESCE((SELECT SUM("amount") FROM "SupplierSettlement"), 0)::text AS supplier_payments,
         COALESCE((SELECT SUM("remaining") FROM "StockLot"), 0)::text AS lot_quantity,
         COALESCE((SELECT SUM("quantity") FROM "LotUse"), 0)::text AS lot_usage,

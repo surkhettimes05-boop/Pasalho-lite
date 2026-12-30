@@ -13,6 +13,7 @@ import { formatNepalDateTime } from "@/lib/time";
 import { getPosCatalog, getSalePage } from "@/modules/pos/pos.service";
 
 const errors: Record<string, string> = {
+  SHIFT_REQUIRED: "Open your register shift under Daily close before posting.",
   STORE_NOT_FOUND: "The Pasalho Store location is unavailable.",
   INVALID_SPLIT: "Enter a cash amount above zero and below the bill total.",
   CASH_DAY_CLOSED: "The day is closed. Ask the owner to review it before billing.",

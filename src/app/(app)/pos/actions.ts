@@ -1,4 +1,5 @@
 "use server";
+import { prisma } from "@/lib/db";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -207,4 +208,17 @@ export async function finalizeSaleAction(formData: FormData) {
   revalidatePath("/inventory");
   revalidatePath("/inventory/movements");
   redirect(`/pos/${saleId}?success=finalized`);
+}
+
+export async function requestPrint(saleId:string) {
+  const actor=await requireCurrentUser();
+  assertRole(actor.role,[Role.OWNER_ADMIN, Role.CASHIER_STORE]);
+  return prisma.$transaction(async tx=>{
+    const rows=await tx.$queryRaw<{id:string}[]>`SELECT id FROM "Sale" WHERE id=${saleId} FOR UPDATE`;
+    if(!rows.length) throw new Error("Receipt unavailable");
+    const event={entityType:"Sale",entityId:saleId,action:"RECEIPT_PRINT_REQUESTED"};
+    const duplicate=!!await tx.auditLog.findFirst({where:event,select:{id:true}});
+    await tx.auditLog.create({data:{...event,actorUserId:actor.id,metadata:{duplicate}}});
+    return duplicate;
+  });
 }

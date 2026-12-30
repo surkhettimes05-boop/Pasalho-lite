@@ -13,6 +13,7 @@ import {
 import { getCashMovementPage } from "@/modules/cash/cash.service";
 
 const errors: Record<string, string> = {
+  SHIFT_REQUIRED: "Open your register shift under Daily close before posting.",
   CASH_DAY_CLOSED:
     "This operating day is closed. Owner/Admin must reopen it before recording more cash activity.",
   OPENING_CASH_ALREADY_EXISTS:

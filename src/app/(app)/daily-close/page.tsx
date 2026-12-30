@@ -3,10 +3,11 @@ import { prisma } from "@/lib/db";
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { Role } from "@/generated/prisma/client";
-import { closeOperatingDayAction } from "@/app/(app)/daily-close/actions";
+import { units } from "@/modules/daily-close/shifts";
+import { shiftAction, closeOperatingDayAction } from "@/app/(app)/daily-close/actions";
 import { requirePageRole } from "@/lib/auth/require-role";
 import {
-  getNepalOperatingDateKey,
+  getNepalOperatingDateKey, nepalOperatingDayBounds,
 } from "@/lib/time";
 import {
   getDailyClosePage,
@@ -14,7 +15,13 @@ import {
 } from "@/modules/daily-close/daily-close.service";
 
 const errors: Record<string, string> = {
+  SHIFT_REQUIRED:"Start a shift before taking payments.",
+  SHIFT_PENDING:"Finish counting and obtain owner approval before starting again or closing.",
+  SHIFT_MISMATCH:"Match the approved count. For late postings open a follow-up shift and recount.",
+  FLOAT_MISMATCH:"Opening cash must match the previous handover or the existing drawer.",
+  WRONG_CASHIER:"The assigned cashier or owner must count this drawer.",
   OFFLINE_CASH_UNRESOLVED: "Resolve pending offline receipts before closing.",
+  TERMINAL_OWNER_REVIEW:"Owner must document retired or missing terminal reconciliation before closing.",
   TERMINAL_CHECK_REQUIRED: "Confirm all active registers have synchronized, then retry.",
   DAILY_CLOSE_ALREADY_EXISTS:
     "This operating date already has an active CLOSED record.",
@@ -35,7 +42,7 @@ export default async function DailyClosePage({
 }: {
   searchParams: Promise<{ date?: string; error?: string }>;
 }) {
-  await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
+  const actor=await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const params = await searchParams;
   const operatingDate = params.date ?? getNepalOperatingDateKey();
   const [preview, history] = await Promise.all([
@@ -43,8 +50,16 @@ export default async function DailyClosePage({
     getDailyClosePage(1, 30),
   ]);
   const s = preview.snapshot;
+  const shifts=await prisma.cashierShift.findMany({where:{storeId:preview.store.id,day:s.operatingDate},orderBy:{startedAt:"asc"}});
+  const staff=await prisma.user.findMany({where:{id:{in:shifts.map(r=>r.cashierId)}},select:{id:true,name:true}});
+  const last=shifts.at(-1);
+  const pending=last && !last.approvedAt ? last : undefined;
+  const owner=actor.role===Role.OWNER_ADMIN;
+  const bounds=nepalOperatingDayBounds(operatingDate);
+  const retired=await prisma.offlineTerminal.findMany({where:{storeLocationId:preview.store.id,
+    createdAt:{lt:bounds.end},revokedAt:{gte:bounds.start}},select:{id:true}});
   const terminals = await prisma.offlineTerminal.findMany({
-    where: { storeLocationId: preview.store.id, revokedAt: null },
+    where: { storeLocationId: preview.store.id, createdAt:{lt:bounds.end}, revokedAt: null },
     select: { id: true, cashier: { select: { name: true } } },
   });
 
@@ -71,6 +86,34 @@ export default async function DailyClosePage({
           {errors[params.error] ?? "Daily close failed."}
         </p>
       ) : null}
+
+      <section className="panel">
+        <h3>Register 01 · cashier handover</h3>
+        {owner && <a href={"/daily-close/export?day="+operatingDate} download>Export drawer totals (CSV)</a>}
+        <p>Start before the first payment. Carry the approved count into the next shift.</p>
+        {shifts.map(r=><article key={r.id}>
+          <strong>{staff.find(u=>u.id===r.cashierId)?.name} · {r.startedAt.toLocaleTimeString("en-NP",{timeZone:"Asia/Kathmandu"})}</strong>
+          <p>Float Rs {r.opening.toFixed(2)} · {r.counted && r.expected
+            ? "Net Rs "+r.expected.sub(r.opening).toFixed(2)+" · Count Rs "+r.counted.toFixed(2)+" · Variance Rs "+r.counted.sub(r.expected).toFixed(2)
+            : "Open"} {r.approvedAt ? "· Approved" : r.endedAt ? "· Awaiting approval" : ""}</p>
+          {r.reason && <p>{r.reason}</p>}
+        </article>)}
+        {!preview.activeClose && (pending ? pending.endedAt ? owner : owner || pending.cashierId===actor.id : operatingDate===getNepalOperatingDateKey() || (owner && operatingDate<getNepalOperatingDateKey())) &&
+          <form action={shiftAction} className="form-grid">
+            <input type="hidden" name="id" value={pending?.id ?? randomUUID()}/>
+            <input type="hidden" name="day" value={operatingDate}/>
+            {!pending ? <label>Opening float (Rs)<input name="opening" type="number" min="0" step="0.01" required defaultValue={last?.counted?.toFixed(2)}/></label> :
+              !pending.endedAt && <>
+                {units.map(unit=><label key={unit}>Rs {unit} × pieces
+                  <input name={"pieces_"+unit} type="number" min="0" max="999999" defaultValue="0" required/>
+                </label>)}
+                <label>Explain variance or supervisor count<input name="reason" maxLength={500}/></label>
+              </>}
+            <button className="primary-button" name="action" value={!pending?"start":pending.endedAt?"approve":"count"}>
+              {!pending?"Start shift":pending.endedAt?"Approve handover":"Submit count"}
+            </button>
+          </form>}
+      </section>
 
       {preview.activeClose ? (
         <p className="info-message">
@@ -160,6 +203,8 @@ export default async function DailyClosePage({
               name="idempotencyKey"
               value={randomUUID()}
             />
+            {retired.length>0 && <p role="alert">Owner review required for retired terminals {retired.map(t=>t.id).join(", ")}.
+              Match the independent receipt log to cash and stock. Record the evidence in the close note.</p>}
             <CashCount />
             {terminals.length > 0 && <fieldset className="span-2">
               <legend>Check each offline terminal before closing</legend>

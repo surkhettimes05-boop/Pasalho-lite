@@ -45,10 +45,14 @@ test('commits signed cash sale, stock movement and outbox atomically; survives r
     assert.equal(ledger.pending().length, 1);
     assert.throws(() => ledger.finalize(command), /Unlock/);
     ledger.unlock('a long terminal passphrase');
+    assert.equal(ledger.status().health.oldest, first.payload.createdAt);
+    assert.equal(ledger.recordPrint(first.payload.transactionId), false);
+    assert.equal(ledger.recordPrint(first.payload.transactionId), true);
     const second = ledger.finalize({ transactionId: randomUUID(), items: [{ productId: snapshot.products[0].productId, quantity: 1 }], tenderedCents: 12500 });
     assert.equal(ledger.pending().length, 2);
     ledger.acknowledge(first.payload.transactionId, { transactionId: first.payload.transactionId, status: 'SYNCED', saleId: first.payload.transactionId });
     assert.equal(ledger.pending().length, 1);
+    assert.ok(ledger.status().health.lastSync);
     assert.throws(() => ledger.acknowledge(second.payload.transactionId, { transactionId: first.payload.transactionId, status: 'SYNCED', saleId: second.payload.transactionId }), /does not match/);
     ledger.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }

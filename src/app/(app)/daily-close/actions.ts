@@ -1,4 +1,6 @@
 "use server";
+import {assertRole} from "@/lib/auth/authorization";
+import {changeShift,units} from "@/modules/daily-close/shifts";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -50,6 +52,7 @@ export async function closeOperatingDayAction(formData: FormData) {
 
 export async function reopenDailyCloseAction(formData: FormData) {
   const user = await requireCurrentUser();
+  assertRole(user.role,["OWNER_ADMIN"]);
   const closeId = value(formData, "closeId");
 
   try {
@@ -67,4 +70,18 @@ export async function reopenDailyCloseAction(formData: FormData) {
   revalidatePath("/daily-close");
   revalidatePath("/cash");
   redirect(`/daily-close/${closeId}?success=reopened`);
+}
+
+export async function shiftAction(data:FormData) {
+  const actor=await requireCurrentUser();
+  const action=value(data,"action");
+  const day=value(data,"day");
+  try {
+    await changeShift(actor,{action,day,id:value(data,"id"),opening:value(data,"opening"),
+      reason:value(data,"reason"),pieces:units.map(unit=>Number(value(data,"pieces_"+unit)))});
+  } catch(error) {
+    redirect("/daily-close?date="+encodeURIComponent(day)+"&error="+encodeURIComponent(errorCode(error)));
+  }
+  revalidatePath("/daily-close");
+  redirect("/daily-close?date="+encodeURIComponent(day));
 }

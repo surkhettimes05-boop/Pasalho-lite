@@ -79,7 +79,7 @@ export default async function PosReceiptPage({
           <Link className="text-link" href="/pos">
             New sale
           </Link>
-          <PrintReceiptButton />
+          <PrintReceiptButton saleId={sale.id} />
         </div>
       </header>
 
@@ -112,7 +112,7 @@ export default async function PosReceiptPage({
             <span>Cashier</span>
             <strong>{sale.finalizedBy.name}</strong>
           </div>
-          <div>
+          <div className="no-print">
             <span>Customer</span>
             <strong>
               {sale.customer?.name ??
@@ -123,7 +123,7 @@ export default async function PosReceiptPage({
             ) : null}
           </div>
           {sale.customer ? (
-            <div>
+            <div className="no-print">
               <span>Membership</span>
               <strong>
                 {membershipTierLabel(sale.membershipTierSnapshot)}
@@ -224,7 +224,7 @@ export default async function PosReceiptPage({
         </div>
 
         {sale.customer?.loyaltyAccount ? (
-          <p className="receipt-loyalty-note">
+          <p className="receipt-loyalty-note no-print">
             {loyaltyEnabled
               ? `Current loyalty: ${sale.customer.loyaltyAccount.pointBalance} point(s) · Rs ${sale.customer.loyaltyAccount.spendRemainder.toFixed(2)} carried toward the next point.`
               : "Historical loyalty points are preserved in read-only form; new earning is disabled under the launch cutover."}

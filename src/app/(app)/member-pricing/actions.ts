@@ -1,4 +1,5 @@
 "use server";
+import {assertRole} from "@/lib/auth/authorization";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -13,6 +14,7 @@ const errorCode = (error: unknown) => error instanceof BusinessError ? error.cod
 
 export async function createCreatorAction(data: FormData) {
   const actor = await requireCurrentUser();
+  assertRole(actor.role,["OWNER_ADMIN"]);
   try {
     await createCreator(actor, { code: value(data, "code"), name: value(data, "name"), phone: value(data, "phone") });
   } catch (error) {
@@ -24,6 +26,7 @@ export async function createCreatorAction(data: FormData) {
 
 export async function saveMemberPriceRuleAction(data: FormData) {
   const actor = await requireCurrentUser();
+  assertRole(actor.role,["OWNER_ADMIN"]);
   try {
     const product = await prisma.product.findUnique({ where: { sku: value(data, "sku") } });
     if (!product) throw new BusinessError("PRODUCT_NOT_AVAILABLE", "SKU not found.");

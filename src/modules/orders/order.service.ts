@@ -746,7 +746,7 @@ export async function deliverCustomerOrder(
 
         const now = new Date();
 
-        await assertOperatingDayOpen(tx, order.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)));
+        await assertOperatingDayOpen(tx, order.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)), actor.id);
         await tx.payment.update({
           where: { id: payment.id },
           data: {

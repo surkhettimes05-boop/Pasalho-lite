@@ -75,22 +75,23 @@ function safe(handler) {
 }
 
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]); }
-function receiptHtml(sale) {
+function receiptHtml(sale, duplicate) {
   const p = sale.payload;
   const snap = requireLedger().snapshotById(p.snapshotId);
   if (!snap) throw new Error('Historical product snapshot is missing. Stop printing and investigate the ledger.');
   const products = new Map(snap.products.map((item) => [item.productId, item]));
   const lines = p.items.map((item) => `<tr><td>${escapeHtml(products.get(item.productId)?.name || item.productId)} × ${item.quantity}</td><td>Rs ${(item.lineTotalCents / 100).toFixed(2)}</td></tr>`).join('');
-  return `<!doctype html><meta charset="utf-8"><style>body{font:12px monospace;width:72mm;margin:3mm}table{width:100%}td:last-child{text-align:right}hr{border:0;border-top:1px dashed #333}</style><h2>PASALHO</h2><p>${escapeHtml(snap.storeName)}<br>${escapeHtml(p.receiptNumber)}<br>${escapeHtml(p.createdAt)}<br>Cashier: ${escapeHtml(snap.cashierName)}</p><hr><table>${lines}</table><hr><p>Tax inclusive regular prices. No separate tax calculated.</p><h2>Total: Rs ${(p.subtotalCents / 100).toFixed(2)}</h2><p>Cash: Rs ${(p.payment.tenderedCents / 100).toFixed(2)}<br>Change: Rs ${((p.payment.tenderedCents - p.subtotalCents) / 100).toFixed(2)}</p><strong>${sale.state === 'SYNCED' ? 'SERVER CONFIRMED' : sale.state === 'REFUNDED' ? 'CASH REFUND RECORDED' : 'OFFLINE · LOCALLY COMPLETED · PENDING SERVER CONFIRMATION'}</strong><p>Transaction ${escapeHtml(p.transactionId)}</p>`;
+  return `<!doctype html><meta charset="utf-8"><style>body{font:12px monospace;width:72mm;margin:3mm;overflow-wrap:anywhere}table{width:100%}td:last-child{text-align:right}hr{border:0;border-top:1px dashed #333}</style><h2>PASALHO</h2>${duplicate ? "<strong>DUPLICATE COPY</strong>" : ""}<p>${escapeHtml(snap.storeName)}<br>${escapeHtml(p.receiptNumber)}<br>${escapeHtml(p.createdAt)}<br>Cashier: ${escapeHtml(snap.cashierName)}</p><hr><table>${lines}</table><hr><p>Tax inclusive regular prices. No separate tax calculated.</p><h2>Total: Rs ${(p.subtotalCents / 100).toFixed(2)}</h2><p>Cash: Rs ${(p.payment.tenderedCents / 100).toFixed(2)}<br>Change: Rs ${((p.payment.tenderedCents - p.subtotalCents) / 100).toFixed(2)}</p><strong>${sale.state === 'SYNCED' ? 'SERVER CONFIRMED' : sale.state === 'REFUNDED' ? 'CASH REFUND RECORDED' : 'OFFLINE · LOCALLY COMPLETED · PENDING SERVER CONFIRMATION'}</strong><p>Transaction ${escapeHtml(p.transactionId)}</p>`;
 }
 
 async function printReceipt(id) {
   const sale = requireLedger().history().find((row) => row.id === id);
   if (!sale) throw new Error('Receipt not found in local ledger.');
+  const duplicate = requireLedger().recordPrint(id);
   if (process.env.NODE_ENV === 'test' && process.env.PASALHO_DESKTOP_TEST_PRINT_FAIL === '1') return { printed: false, reason: 'simulated unavailable printer' };
   const printer = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
   try {
-    await printer.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(receiptHtml(sale))}`);
+    await printer.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(receiptHtml(sale, duplicate))}`);
     return await new Promise((resolve) => printer.webContents.print({ silent: false, printBackground: false, margins: { marginType: 'none' } }, (success, failureReason) => resolve({ printed: success, reason: success ? null : failureReason || 'Printer cancelled or failed.' })));
   } finally { printer.destroy(); }
 }

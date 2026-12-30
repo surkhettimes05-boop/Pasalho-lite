@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | A · Baseline | Clean migration, seeded operating day, browser and offline checks | Rehearse migration against a sanitized copy of existing store data and reconcile opening balances |
 | B · Transaction integrity | Replay preserves loyalty intent on new sales. Closed days block new POS sales, COD collections and returns. COD refunds apply the discount once. | Test power interruption and simultaneous close and sync on real terminals |
-| C · Register | Denomination counts, offline terminal checks at close, cash plus QR sales and partial refunds | Cashier shifts, drawer handover and independent QR settlement reconciliation |
+| C · Register | Single-drawer shifts, handovers, owner approval, one active offline terminal, print audit, recovery and monitoring scripts | Windows hardware qualification, live monitoring and managed backup verification |
 | D · Inventory | Bonus units, moving average cost, expiry allocation, return quarantine, supplier credit and partial settlements | Purchase orders, supplier returns, blind stock counts, lot selection and quarantine disposition |
 | E · Checkout | Anonymous cart hold in the current tab, local member pricing and creator commission rehearsal | Durable held carts, unit conversion, promotions, hardware and cashier trials |
 | F · Financial review | Cost snapshots, owner contribution and exception reports, cash effects of supplier payouts | Accountant review, full ledger and tax invoice validation |
@@ -28,6 +28,8 @@ The optional STORE_STRESS=1 catalogue test used 20,000 products, 100,000 synthet
 2. Run the integration suite and operating day on isolated databases. Repeat with store devices and verify receipts, cash, QR references, lot totals and offline replay independently.
 3. Stop on any duplicate payment, unexplained variance, missing movement or failed recovery. Preserve the transaction history and reconcile any writes after the snapshot before attempting rollback.
 4. Obtain owner and accountant approval for refund rules, costing and billing. Conduct a supervised pilot before considering a wider release.
+
+See the [register operating and recovery guide](REGISTER_OPERATIONS.md) for Phase C, including the required pre-migration terminal check.
 
 ## Phase B verification and handover
 

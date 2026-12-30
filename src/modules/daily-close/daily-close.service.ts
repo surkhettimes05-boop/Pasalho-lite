@@ -73,7 +73,7 @@ function sumAmounts(
   );
 }
 
-async function calculateSnapshot(
+export async function calculateSnapshot(
   tx: Prisma.TransactionClient,
   operatingDateKey: string,
   storeLocationId: string,
@@ -309,6 +309,13 @@ export async function closeOperatingDay(
           );
         }
 
+        const retired = await tx.offlineTerminal.findMany({
+          where:{storeLocationId:store.id,createdAt:{lt:dayBounds.end},revokedAt:{gte:dayBounds.start}},
+          select:{id:true},
+        });
+        if(retired.length && (actor.role!==Role.OWNER_ADMIN || !parsed.notes || parsed.notes.length<8)){
+          throw new BusinessError("TERMINAL_OWNER_REVIEW","Owner must document reconciliation of retired terminals.");
+        }
         const terminals = await tx.offlineTerminal.findMany({
           where: { storeLocationId: store.id, revokedAt: null, createdAt: { lt: dayBounds.end } },
           select: { id: true },
@@ -321,6 +328,17 @@ export async function closeOperatingDay(
           parsed.operatingDate,
           store.id,
         );
+        const shifts = await tx.cashierShift.findMany({
+          where:{storeId:store.id,day:operatingDate},orderBy:{startedAt:"asc"},
+        });
+        if(shifts.some(s=>!s.approvedAt)) throw new BusinessError("SHIFT_PENDING","Approve the drawer count before closing.");
+        if(!shifts.length && (process.env.APP_ENV==="production" || process.env.REQUIRE_CASHIER_SHIFT==="true"))
+          throw new BusinessError("SHIFT_REQUIRED","Open a register shift first.");
+        if(shifts.length){
+          const rollup=shifts.reduce((total,s)=>total.add(s.expected!).sub(s.opening),shifts[0].baseline);
+          if(!rollup.eq(snapshot.expectedCash) || !actualCash.eq(shifts.at(-1)!.counted!))
+            throw new BusinessError("SHIFT_MISMATCH","Reconcile late postings in another shift and match the approved count.");
+        }
         const variance = actualCash.sub(snapshot.expectedCash);
 
         if (!variance.isZero() && !parsed.notes) {
@@ -359,7 +377,7 @@ export async function closeOperatingDay(
           data: {
             actorUserId: actor.id,
             action: "DAILY_CLOSE_COMPLETED",
-            metadata: { denominationCounts: parsed.pieces ?? null, terminalChecks: terminals.map(t=>t.id) },
+            metadata: { retiredTerminals: retired.map(t=>t.id), shifts: shifts.map(s=>s.id), denominationCounts: parsed.pieces ?? null, terminalChecks: terminals.map(t=>t.id) },
             entityType: "DailyClose",
             entityId: close.id,
             afterData: {

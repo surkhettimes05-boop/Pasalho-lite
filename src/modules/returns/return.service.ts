@@ -550,7 +550,7 @@ export async function processReturn(
           }
 
           const now = new Date();
-          await assertOperatingDayOpen(tx, source.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)));
+          await assertOperatingDayOpen(tx, source.storeLocationId, parseOperatingDate(getNepalOperatingDateKey(now)), actor.id);
           const kind = isRecovery ? ReturnKind.RECOVERY : ReturnKind.REFUND;
           const record = await tx.returnRecord.create({
             data: {

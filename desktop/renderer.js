@@ -26,7 +26,9 @@
     $('terminal').textContent = `${state.snapshot.storeName} · ${state.snapshot.cashierName} · ${state.snapshot.terminalId.slice(0, 8)}`;
     $('expiry').textContent = `Approval expires ${new Date(state.snapshot.expiresAt).toLocaleString('en-NP', { timeZone: 'Asia/Kathmandu' })}`;
     const pending = state.counts.find((c) => c.state === 'PENDING_SYNC')?.count || 0;
-    $('connection').textContent = `${pending} pending sync`;
+    const h = state.health;
+    const age = h.oldest ? Math.max(0,Math.floor((Date.now()-Date.parse(h.oldest))/60000)) + ' min' : 'none';
+    $('connection').textContent = `${pending} pending · oldest ${age} · ${h.reviews} for review · last confirmed ${h.lastSync ? new Date(h.lastSync).toLocaleString('en-NP',{timeZone:'Asia/Kathmandu'}) : 'never'}`;
     renderCatalog(); renderCart(); renderHistory();
   }
   function renderCatalog() {
@@ -82,10 +84,12 @@
   $('lock').onclick = () => run(async () => { await window.pasalho.lock(); await refresh(); });
   $('search').oninput = renderCatalog;
   $('search').onkeydown = (event) => {
-    if (event.key !== 'Enter' || !state?.unlocked) return;
+    if (event.key !== 'Enter' || !state?.unlocked || event.repeat) return;
     event.preventDefault(); const q = $('search').value.trim().toLowerCase();
     const p = state.snapshot.products.find((item) => item.barcode?.toLowerCase() === q || item.sku.toLowerCase() === q);
-    if (p && projected(p) > (cart.get(p.productId) || 0)) { cart.set(p.productId, (cart.get(p.productId) || 0) + 1); $('search').value = ''; render(); }
+    if (!p) { message('Unknown barcode. Check the product.'); $('search').select(); return; }
+    if (projected(p) > (cart.get(p.productId) || 0)) { cart.set(p.productId, (cart.get(p.productId) || 0) + 1); $('search').value = ''; render(); $('search').focus(); }
+    else { message('No more units available.'); $('search').select(); }
   };
   $('finalize').onclick = () => run(async () => {
     if (!currentId) currentId = crypto.randomUUID();

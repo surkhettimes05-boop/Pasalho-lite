@@ -186,14 +186,16 @@
     $("history").replaceChildren(...sales.slice().reverse().map((entry) => {
       const line = node("div", undefined, "row");
       const info = node("div"); info.append(node("strong", `${entry.payload.receiptNumber} · ${money(entry.payload.subtotalCents)}`), node("small", `${date(entry.payload.createdAt)} · ${entry.state}${entry.error ? ` · ${entry.error}` : ""}`));
-      const print = node("button", "View / print", "secondary"); print.onclick = () => printReceipt(entry.payload, entry.state);
+      const print = node("button", "View / print", "secondary"); print.onclick = () => printReceipt(entry.payload, entry.state, true);
       line.append(info, print); return line;
     }));
   }
   function renderStatus() {
     const pending = sales.filter((entry) => entry.state === "PENDING_SYNC" || entry.state === "SYNCING").length;
     const attention = halted || syncAttention || config.revoked || sales.some((entry) => entry.state === "CONFLICT" || entry.state === "REQUIRES_REVIEW");
-    $("pending").textContent = `${pending} pending`;
+    const oldest = sales.filter(e=>["PENDING_SYNC","SYNCING"].includes(e.state)).reduce((t,e)=>Math.min(t,Date.parse(e.payload.createdAt)),Date.now());
+    const reviews = sales.filter(e=>["CONFLICT","REQUIRES_REVIEW"].includes(e.state)).length;
+    $("pending").textContent = `${pending} pending · oldest ${pending ? Math.floor((Date.now()-oldest)/60000)+" min" : "none"} · ${reviews} for review`;
     const ageHours = Math.max(0, (Date.now() - Date.parse(snapshot.issuedAt)) / 3_600_000).toFixed(1);
     $("snapshot-age").textContent = `Snapshot age ${ageHours} h · issued ${date(snapshot.issuedAt)} · expires ${date(snapshot.expiresAt)}`;
     $("last-sync").textContent = config.lastSync ? date(config.lastSync) : "Never";
@@ -244,8 +246,9 @@
       if (/storage|verification|signing key|quota/i.test(`${cause.name} ${cause.message}`)) halted = true;
     } finally { render(); }
   }
-  function printReceipt(payload, state) {
+  function printReceipt(payload, state, duplicate = false) {
     const paper = $("receipt"); paper.replaceChildren();
+    if (duplicate) paper.append(node("strong", "DUPLICATE COPY"));
     paper.append(node("h2", "PASALHO · Sales receipt"), node("p", snapshot.storeName), node("p", payload.receiptNumber), node("p", `Transaction ${payload.transactionId}`), node("p", date(payload.createdAt)), node("p", `Cashier ${snapshot.cashierName}`));
     for (const item of payload.items) {
       const product = snapshot.products.find((candidate) => candidate.productId === item.productId);

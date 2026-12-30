@@ -85,6 +85,7 @@ export async function assertOperatingDayOpen(
   tx: Prisma.TransactionClient,
   storeLocationId: string,
   operatingDate: Date,
+  cashierId?: string,
 ) {
   const closed = await tx.dailyClose.findFirst({
     where: {
@@ -100,6 +101,11 @@ export async function assertOperatingDayOpen(
       "CASH_DAY_CLOSED",
       "This operating day is closed. Owner/Admin must reopen it before recording more cash activity.",
     );
+  }
+  if(cashierId){
+    const shift=await tx.cashierShift.findFirst({where:{storeId:storeLocationId,day:operatingDate},orderBy:{startedAt:"desc"}});
+    if(shift ? shift.endedAt || shift.cashierId!==cashierId : (process.env.APP_ENV==="production" || process.env.REQUIRE_CASHIER_SHIFT==="true"))
+      throw new BusinessError("SHIFT_REQUIRED","Start a shift for this cashier before posting.");
   }
 }
 
@@ -154,7 +160,9 @@ export async function recordCashMovement(
     return await prisma.$transaction(
       async (tx) => {
         const store = await getStore(tx);
-        await assertOperatingDayOpen(tx, store.id, operatingDate);
+        await assertOperatingDayOpen(tx, store.id, operatingDate, actor.id);
+        if(parsed.type===CashMovementType.OPENING_CASH && await tx.cashierShift.findFirst({where:{storeId:store.id,day:operatingDate}}))
+          throw new BusinessError("OPENING_CASH_ALREADY_EXISTS","The shift already defines opening cash.");
 
         const movement = await tx.cashMovement.create({
           data: {

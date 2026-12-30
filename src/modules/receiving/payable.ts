@@ -45,6 +45,12 @@ export async function settleReceipt(actor: SessionUser, input: unknown) {
         const now=new Date();
         const operatingDate=parseOperatingDate(getNepalOperatingDateKey(now));
         await assertOperatingDayOpen(tx,store.id,operatingDate);
+        if(command.method==="CASH") {
+          const drawer=await tx.cashierShift.findFirst({where:{storeId:store.id,day:operatingDate,endedAt:null}});
+          if(!drawer && (process.env.APP_ENV==="production" || process.env.REQUIRE_CASHIER_SHIFT==="true" ||
+            await tx.cashierShift.findFirst({where:{storeId:store.id,day:operatingDate}})))
+            throw new BusinessError("SHIFT_REQUIRED","Open the drawer before a cash payout.");
+        }
         const entry=await tx.supplierSettlement.create({data:{...command,amount,actorId:actor.id,createdAt:now}});
         if(command.method==="CASH") {
           await tx.cashMovement.create({data:{storeLocationId:store.id,operatingDate,type:"CASH_PAYOUT",effect:"OUT",

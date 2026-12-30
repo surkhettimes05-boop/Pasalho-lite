@@ -48,7 +48,9 @@ function envelope(snapshot: Awaited<ReturnType<typeof provisionOfflineTerminal>>
   return { payload, signature };
 }
 
-async function provision() {
+async function provision(retire=true) {
+  if(retire) for(const t of await prisma.offlineTerminal.findMany({where:{storeLocationId:storeId,revokedAt:null}}))
+    await revokeOfflineTerminal(owner,t.id);
   const keys = device();
   const candidate = (await getProvisionCandidates(owner)).products.find((item) => item.productId === productId)!;
   const snapshot = await provisionOfflineTerminal(owner, { terminalId: randomUUID(), cashierEmail: cashier.email, publicKey: keys.publicKey, productIds: [productId], approvedPrices: [{ productId, priceCents: candidate.priceCents }], taxInclusiveApproved: true });
@@ -122,12 +124,16 @@ describe("offline cash POS reconciliation", () => {
     await packCustomerOrder(cashier, order.id, {idempotencyKey: randomUUID()});
     await dispatchCustomerOrder(cashier, order.id, {idempotencyKey: randomUUID()});
 
+    const retired = await provision();
+    await revokeOfflineTerminal(owner,retired.snapshot.terminalId);
     const { snapshot, keys } = await provision();
     const request = envelope(snapshot, keys.privateKey);
     const operatingDate = getNepalOperatingDateKey();
     const terminals = await prisma.offlineTerminal.findMany({where:{storeLocationId:storeId, revokedAt:null}});
     const command = {operatingDate, actualCash: "0", notes: "Concurrent close rehearsal",
       terminalChecks: terminals.map(t=>t.id), idempotencyKey: randomUUID()};
+    await expect(closeOperatingDay(cashier,{...command,idempotencyKey:randomUUID()}))
+      .rejects.toMatchObject({code:"TERMINAL_OWNER_REVIEW"});
     const before = (await getDailyClosePreview(operatingDate)).snapshot.cashPosSales;
     const [closing, upload] = await Promise.allSettled([
       closeOperatingDay(owner, command), ingestOfflineSale(cashier, request),
@@ -195,12 +201,13 @@ describe("offline cash POS reconciliation", () => {
     }
   });
 
-  it("shows a conflict when another terminal consumes the last stock", async () => {
+  it("refuses a second terminal and flags stale offline stock", async () => {
     const first = await provision();
-    const second = await provision();
+    await expect(provision(false)).rejects.toMatchObject({code:"OFFLINE_REGISTER_ACTIVE"});
+    const second = first;
     const balance = await prisma.stockBalance.findUniqueOrThrow({ where: { productId_locationId: { productId, locationId: storeId } } });
     const available = balance.onHand.sub(balance.reserved).toNumber();
-    // One terminal sells the remaining units; the second has the same older snapshot.
+    // The original snapshot remains stale after its last unit is consumed.
     const firstProduct = first.snapshot.products.find((item) => item.productId === productId)!;
     const id = randomUUID();
     const payload = JSON.stringify({ version: 1, transactionId: id, snapshotId: first.snapshot.id, terminalId: first.snapshot.terminalId, storeId, cashierId: cashier.id, createdAt: new Date().toISOString(), receiptNumber: `OFF-${id.toUpperCase()}`, items: [{ productId, quantity: available, priceCents: firstProduct.priceCents, lineTotalCents: available * firstProduct.priceCents }], subtotalCents: available * firstProduct.priceCents, discountCents: 0, taxPolicy: "REGULAR_PRICE_TAX_INCLUSIVE", payment: { method: "CASH", tenderedCents: available * firstProduct.priceCents } });

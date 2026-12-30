@@ -1,4 +1,5 @@
 "use server";
+import {assertRole} from "@/lib/auth/authorization";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -20,6 +21,7 @@ function operationError(error: unknown) {
 
 export async function processReturnAction(formData: FormData) {
   const user = await requireCurrentUser();
+  assertRole(user.role,["OWNER_ADMIN","CASHIER_STORE"]);
   const sourceType = value(formData, "sourceType");
 
   if (

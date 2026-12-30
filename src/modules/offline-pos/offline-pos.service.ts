@@ -109,6 +109,8 @@ export async function provisionOfflineTerminal(actor: SessionUser, input: unknow
   await prisma.$transaction(async (tx) => {
     const existing = await tx.offlineTerminal.findUnique({ where: { id: parsed.terminalId } });
     if (existing) throw new BusinessError("TERMINAL_ALREADY_EXISTS", "This device is already provisioned; revoke it before replacing it.");
+    if(await tx.offlineTerminal.findFirst({where:{storeLocationId:store.id,revokedAt:null}}))
+      throw new BusinessError("OFFLINE_REGISTER_ACTIVE","Synchronize and retire the current terminal before activating another.");
     await tx.offlineTerminal.create({ data: { id: parsed.terminalId, storeLocationId: store.id, cashierUserId: cashier.id, approvedByUserId: actor.id, publicKey: parsed.publicKey, snapshots: { create: { id: snapshotId, payload: snapshot, expiresAt: new Date(snapshot.expiresAt) } } } });
     await tx.auditLog.create({ data: { actorUserId: actor.id, action: "OFFLINE_TERMINAL_PROVISIONED", entityType: "OfflineTerminal", entityId: parsed.terminalId, afterData: { cashierId: cashier.id, snapshotId, productCount: snapshot.products.length, expiresAt: snapshot.expiresAt } } });
   });
@@ -211,6 +213,9 @@ export async function ingestOfflineSale(actor: SessionUser, input: unknown) {
         const currentById = new Map(products.map((product) => [product.id, product]));
         if (!reason && sale.items.some((item) => !currentById.get(item.productId)?.active)) reason = "PRODUCT_DEACTIVATED";
         if (!reason && products.some((p) => p.trackLots)) reason = "LOT_REVIEW_REQUIRED";
+        const shift=await tx.cashierShift.findFirst({where:{storeId:snapshot.storeId,day:parseOperatingDate(operatingDate)},orderBy:{startedAt:"desc"}});
+        if(!reason && (shift ? shift.endedAt || shift.cashierId!==terminal.cashierUserId || createdAt<shift.startedAt : (process.env.APP_ENV==="production" || process.env.REQUIRE_CASHIER_SHIFT==="true")))
+          reason="SHIFT_REVIEW_REQUIRED";
         let status = reason ? "REQUIRES_REVIEW" : "SYNCED";
         if (!reason && sale.items.some((item) => {
           const balance = currentById.get(item.productId)?.stockBalances[0];

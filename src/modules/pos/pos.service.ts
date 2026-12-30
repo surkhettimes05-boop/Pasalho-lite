@@ -345,7 +345,7 @@ async function finalizeSaleTransaction(
       }
       const now = new Date();
 
-      await assertOperatingDayOpen(tx, store.id, parseOperatingDate(getNepalOperatingDateKey(now)));
+      await assertOperatingDayOpen(tx, store.id, parseOperatingDate(getNepalOperatingDateKey(now)), actor.id);
       const loyaltyExpected = Boolean(parsed.customerId) && isLoyaltyEarningEnabled();
       const sale = await tx.sale.create({
         data: {

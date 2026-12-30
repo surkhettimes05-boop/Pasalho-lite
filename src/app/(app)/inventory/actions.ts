@@ -1,4 +1,5 @@
 "use server";
+import {assertRole} from "@/lib/auth/authorization";
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -25,6 +26,7 @@ function errorCode(error: unknown) {
 
 export async function adjustInventoryAction(formData: FormData) {
   const user = await requireCurrentUser();
+  assertRole(user.role,["OWNER_ADMIN"]);
 
   try {
     await adjustInventory(user, {
