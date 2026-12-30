@@ -1,4 +1,5 @@
 import "../tests/setup-env";
+import { rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
@@ -349,6 +350,13 @@ const close = await closeOperatingDay(cashier, {
 eq(close.expectedCash.toFixed(2), "1900.00", "expected cash");
 eq(close.actualCash.toFixed(2), "1900.00", "actual cash");
 eq(close.variance.toFixed(2), "0.00", "cash variance");
+const blockedKey = `e2e-after-close-${suffix}`;
+await rejects(finalizeSale(cashier, {
+  idempotencyKey: blockedKey,
+  paymentMethod: PaymentMethod.CASH,
+  items: [{ productId: product.id, quantity: "1" }],
+}), { code: "CASH_DAY_CLOSED" });
+eq(await prisma.sale.count({ where: { idempotencyKey: blockedKey } }), 0, "sale after close");
 const preview = await getDailyClosePreview(dateKey);
 eq(preview.snapshot.cashRefunds.toFixed(2), "250.00", "cash refunds in close");
 eq(preview.snapshot.qrNonCashSales.toFixed(2), "250.00", "QR sales in close");

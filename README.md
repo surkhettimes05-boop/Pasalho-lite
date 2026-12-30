@@ -4,7 +4,9 @@ Pasalho Lite is the deliberately small operating system for Pasalho's first phys
 
 Its purpose is not to reproduce the larger Pasalho platform. It exists to run one real business flow reliably:
 
-**1 warehouse → 1 physical store → POS / WhatsApp-COD orders → inventory control → loyalty → daily reconciliation.**
+**Direct receiving at one physical store → POS / WhatsApp-COD orders → inventory control → loyalty → daily reconciliation.**
+
+[Review the A–G implementation and remaining release checks](docs/STORE_REVIEW_A_G.md). Historical warehouse records remain available for reconciliation.
 
 ## Product principle
 
@@ -23,8 +25,8 @@ No microservices, Redis, event bus, separate commerce backend, separate loyalty 
 
 1. Dashboard
 2. Products
-3. Warehouse receiving
-4. Warehouse → store transfers
+3. Store receiving and supplier credit
+4. Lot and expiry tracking
 5. Store inventory
 6. POS
 7. Customers
@@ -83,11 +85,11 @@ The product specification is split into focused documents:
 
 Pasalho Lite is launch-ready only when this sequence passes repeatedly:
 
-1. Receive 100 units into warehouse.
-2. Warehouse on-hand becomes 100.
-3. Dispatch 20 to store.
-4. Warehouse on-hand becomes 80.
-5. Receive transfer at store.
+1. Receive 10 units directly at the store for NPR 100 each.
+2. Confirm 10 on hand.
+3. Receive another 10 units at NPR 120 each.
+4. Confirm a moving average of NPR 110.
+5. Verify both receipts in movement history.
 6. Store on-hand becomes 20.
 7. POS sells 3.
 8. Store on-hand becomes 17.
