@@ -116,6 +116,7 @@ function sameFinalizeCommand(
 ) {
   if (
     existing.payment?.method !== parsed.paymentMethod ||
+    (parsed.cashPortion !== undefined && !existing.payment.cashPortion?.eq(parsed.cashPortion)) ||
     existing.sale.customerId !== (parsed.customerId ?? null)
   ) {
     return false;
@@ -329,6 +330,10 @@ async function finalizeSaleTransaction(
       subtotal = subtotal.toDecimalPlaces(2);
       const discountTotal = new Prisma.Decimal(pricingQuote.discountTotal);
       const total = new Prisma.Decimal(pricingQuote.finalTotal);
+      const cashPortion = parsed.cashPortion ? new Prisma.Decimal(parsed.cashPortion) : null;
+      if (cashPortion && (cashPortion.lte(0) || cashPortion.gte(total))) {
+        throw new BusinessError("INVALID_SPLIT", "Cash and QR amounts must both be positive.");
+      }
       if (
         !subtotal.equals(pricingQuote.subtotal) ||
         !subtotal.sub(discountTotal).equals(total)
@@ -382,6 +387,7 @@ async function finalizeSaleTransaction(
           sourceType: PaymentSourceType.SALE,
           sourceId: sale.id,
           method: parsed.paymentMethod,
+          cashPortion,
           status: PaymentStatus.PAID,
           amount: total,
           collectedAt: now,

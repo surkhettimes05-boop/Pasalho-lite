@@ -16,15 +16,20 @@ export const finalizeSaleInputSchema = z
   .object({
     idempotencyKey: z.string().trim().min(8).max(200),
     paymentMethod: z.enum([
+      PaymentMethod.SPLIT,
       PaymentMethod.CASH,
       PaymentMethod.QR_NON_CASH,
     ]),
+    cashPortion: z.string().regex(/^\d{1,12}(?:\.\d{1,2})?$/).optional(),
     customerId: z.string().uuid().nullable().optional(),
     signedQuoteToken: z.string().min(20).max(32_768).optional(),
     items: z.array(saleItemSchema).min(1).max(100),
   })
   .strict()
   .superRefine((value, context) => {
+    if ((value.paymentMethod === "SPLIT") !== (value.cashPortion !== undefined)) {
+      context.addIssue({code:"custom",path:["cashPortion"],message:"Enter the cash part of split payments only."});
+    }
     const productIds = value.items.map((item) => item.productId);
 
     if (new Set(productIds).size !== productIds.length) {

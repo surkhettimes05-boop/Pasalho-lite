@@ -538,6 +538,9 @@ export async function processReturn(
           }
 
           const nextRefunded = payment.refundedAmount.add(refundTotal);
+          const cashRefund = payment.cashPortion !== null
+            ? Prisma.Decimal.min(refundTotal, Prisma.Decimal.max(0, payment.cashPortion.sub(payment.refundedAmount)))
+            : payment.method === PaymentMethod.QR_NON_CASH ? new Prisma.Decimal(0) : refundTotal;
 
           if (nextRefunded.greaterThan(payment.amount)) {
             throw new BusinessError(
@@ -558,6 +561,7 @@ export async function processReturn(
               status: ReturnStatus.COMPLETED,
               refundAmount: refundTotal,
               refundMethod: isRecovery ? null : payment.method,
+              cashPortion: payment.method === PaymentMethod.SPLIT ? cashRefund : null,
               reason: parsed.reason,
               createdByUserId: actor.id,
               completedAt: now,
@@ -635,14 +639,11 @@ export async function processReturn(
               },
             });
 
-            if (
-              payment.method === PaymentMethod.CASH ||
-              payment.method === PaymentMethod.COD
-            ) {
+            if (cashRefund.gt(0)) {
               await recordSystemRefundCashMovement(tx, {
                 storeLocationId: source.storeLocationId,
                 operatingDateKey: getNepalOperatingDateKey(now),
-                amount: refundTotal,
+                amount: cashRefund,
                 reason: `Refund ${record.returnNumber} for ${source.reference}`,
                 referenceId: record.id,
                 idempotencyKey: `refund-out:${record.id}`,

@@ -27,9 +27,6 @@ type CustomerSelection = {
   spendRemainder: string;
 };
 
-type CustomerResult =
-  | { ok: true; customer: CustomerSelection }
-  | { ok: false; code: string };
 
 type Line = {
   key: string;

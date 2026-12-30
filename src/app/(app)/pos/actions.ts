@@ -178,6 +178,7 @@ export async function finalizeSaleAction(formData: FormData) {
   const paymentMethod = value(formData, "paymentMethod");
 
   if (
+    paymentMethod !== PaymentMethod.SPLIT &&
     paymentMethod !== PaymentMethod.CASH &&
     paymentMethod !== PaymentMethod.QR_NON_CASH
   ) {
@@ -190,6 +191,7 @@ export async function finalizeSaleAction(formData: FormData) {
     const result = await finalizeSale(user, {
       idempotencyKey: value(formData, "idempotencyKey"),
       paymentMethod,
+      cashPortion: value(formData, "cashPortion") || undefined,
       customerId: value(formData, "customerId") || null,
       signedQuoteToken: value(formData, "signedQuoteToken") || undefined,
       items,

@@ -170,10 +170,15 @@ async function calculateSnapshot(
     ),
   );
 
-  const cashPosSales = cashPos._sum.amount ?? new Prisma.Decimal(0);
+  const split = await tx.payment.aggregate({
+    where: {sourceType:PaymentSourceType.SALE,method:PaymentMethod.SPLIT,collectedAt:{gte:start,lt:end}},
+    _sum:{amount:true,cashPortion:true},
+  });
+  const splitCash = split._sum.cashPortion ?? new Prisma.Decimal(0);
+  const cashPosSales = splitCash.add(cashPos._sum.amount ?? 0);
   const codCashCollected =
     codCollected._sum.amount ?? new Prisma.Decimal(0);
-  const qrNonCashSales = qrSales._sum.amount ?? new Prisma.Decimal(0);
+  const qrNonCashSales = new Prisma.Decimal(split._sum.amount ?? 0).sub(splitCash).add(qrSales._sum.amount ?? 0);
   const pendingCodAmount =
     pendingCod._sum.total ?? new Prisma.Decimal(0);
 

@@ -62,6 +62,7 @@ export default async function ReturnDetailPage({
         <article className="summary-card">
           <span>Refund</span>
           <strong>Rs {record.refundAmount.toFixed(2)}</strong>
+          {record.cashPortion && <small>Refund cash Rs {record.cashPortion.toFixed(2)} · manually refund QR Rs {record.refundAmount.sub(record.cashPortion).toFixed(2)}</small>}
           <small>{record.refundMethod?.replaceAll("_", " ") ?? "No money collected"}</small>
         </article>
         <article className="summary-card">

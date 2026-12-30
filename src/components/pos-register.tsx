@@ -4,7 +4,7 @@ import { startTransition, useEffect, useMemo, useState } from "react";
 import { createPosProductSearchIndex } from "@/modules/pos/product-search";
 import type { IssuedPricingQuote } from "@/modules/pricing/pricing.schemas";
 
-type PosPaymentMethod = "CASH" | "QR_NON_CASH";
+type PosPaymentMethod = "SPLIT" | "CASH" | "QR_NON_CASH";
 
 type PosProduct = {
   id: string;
@@ -81,6 +81,7 @@ export function PosRegister({
   const storageKey = "pasalho.held.v1." + cashierId;
   const [holdNotice, setHoldNotice] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [splitCash,setSplitCash] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>("CASH");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerName, setCustomerName] = useState("");
@@ -282,6 +283,7 @@ export function PosRegister({
         setHoldNotice("Cart restored. Verify quantities and current prices before payment.");
       }
       clearCustomer();
+      setSplitCash("");
       setPaymentMethod("CASH");
     } catch {
       setHoldNotice("Unable to access this tab’s held cart. Check browser storage.");
@@ -364,6 +366,8 @@ export function PosRegister({
     setQuoteRevision((current) => current + 1);
   }
 
+  const qrCents = pricingQuote && /^\d{1,12}(?:\.\d{1,2})?$/.test(splitCash)
+    ? Math.round(Number(pricingQuote.finalTotal)*100) - Math.round(Number(splitCash)*100) : 0;
   const quoteReady = pricingQuote !== null && !pricingBusy;
 
   return (
@@ -679,7 +683,15 @@ export function PosRegister({
                 />
                 QR / non-cash
               </label>
+              <label><input type="radio" name="paymentMethod" value="SPLIT"
+                checked={paymentMethod==="SPLIT"} onChange={()=>{setSplitCash("");setPaymentMethod("SPLIT");}}/> Cash + QR</label>
             </fieldset>
+            {paymentMethod==="SPLIT" && <div className="form-grid">
+              <label>Cash portion (NPR)<input required name="cashPortion" inputMode="decimal"
+                value={splitCash} onChange={e=>setSplitCash(e.target.value)} /></label>
+              <strong>{qrCents>0 ? "Confirm QR received · Rs "+(qrCents/100).toFixed(2) : "Enter valid cash portion"}</strong>
+              <small>Manually confirm QR before finalizing. Refunds use the cash portion first.</small>
+            </div>}
 
             <div className="pos-phase-note">
               {selectedCustomer
@@ -690,7 +702,7 @@ export function PosRegister({
             <button
               className="primary-button pos-finalize"
               type="submit"
-              disabled={!quoteReady || pricingBusy}
+              disabled={!quoteReady || pricingBusy || (paymentMethod==="SPLIT" && (qrCents<=0 || Number(splitCash)<=0))}
             >
               Finalize sale
             </button>

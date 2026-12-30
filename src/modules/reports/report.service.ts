@@ -20,6 +20,13 @@ import { getDailyClosePreview } from "@/modules/daily-close/daily-close.service"
 
 const ZERO = new Prisma.Decimal(0);
 
+function tenders(payments: readonly {method:PaymentMethod;amount:Prisma.Decimal;cashPortion:Prisma.Decimal|null}[]) {
+  return payments.flatMap(p=>p.cashPortion===null ? [{method:p.method,amount:p.amount}] : [
+    {method:PaymentMethod.CASH,amount:p.cashPortion},
+    {method:PaymentMethod.QR_NON_CASH,amount:p.amount.sub(p.cashPortion)},
+  ]);
+}
+
 function sumDecimals<T>(
   rows: readonly T[],
   value: (row: T) => Prisma.Decimal,
@@ -182,7 +189,7 @@ export async function getDashboardReport(
         }),
         prisma.payment.findMany({
           where: { collectedAt: { gte: start, lt: end } },
-          select: { method: true, amount: true },
+          select: { method: true, amount: true, cashPortion:true },
         }),
       ])
     : Promise.resolve([[], [], [], []] as const);
@@ -285,8 +292,9 @@ export async function getDashboardReport(
   const grossSales = posSalesValue.add(codDeliveredValue);
   const netSales = grossSales.sub(refunds);
 
+  const paid = tenders(payments);
   const cashCollected = sumDecimals(
-    payments.filter(
+    paid.filter(
       (payment) =>
         payment.method === PaymentMethod.CASH ||
         payment.method === PaymentMethod.COD,
@@ -294,7 +302,7 @@ export async function getDashboardReport(
     (payment) => payment.amount,
   );
   const qrCollected = sumDecimals(
-    payments.filter(
+    paid.filter(
       (payment) => payment.method === PaymentMethod.QR_NON_CASH,
     ),
     (payment) => payment.amount,
@@ -583,6 +591,7 @@ export async function getReportsData(
     net: row.posGross.add(row.codGross).sub(row.refunds),
   }));
 
+  const paid = tenders(payments);
   const paymentSplit = [
     PaymentMethod.CASH,
     PaymentMethod.QR_NON_CASH,
@@ -590,10 +599,10 @@ export async function getReportsData(
   ].map((method) => ({
     method,
     amount: sumDecimals(
-      payments.filter((payment) => payment.method === method),
+      paid.filter((payment) => payment.method === method),
       (payment) => payment.amount,
     ),
-    count: payments.filter((payment) => payment.method === method).length,
+    count: paid.filter((payment) => payment.method === method).length,
   }));
 
   const skuMap = new Map<

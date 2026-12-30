@@ -434,3 +434,31 @@ describe("Phase 7 POS returns and refunds", () => {
     ).toBe("1190.00");
   });
 });
+
+it("counts split tenders once and caps cumulative cash refunds at cash received", async () => {
+  const { getDailyClosePreview } = await import("@/modules/daily-close/daily-close.service");
+  const { getNepalOperatingDateKey } = await import("@/lib/time");
+  const day = getNepalOperatingDateKey();
+  const before = (await getDailyClosePreview(day)).snapshot;
+  const splitItem = await createProduct(owner, {
+    sku: `SPLIT-${suffix}`, barcode: "", name:"Split fixture", category:"Test", unit:"pcs",
+    costPrice:"300", sellingPrice:"600", mrp:"650", warehouseMinStock:"0", storeMinStock:"0", active:true,
+  });
+  await adjustInventory(owner,{productId:splitItem.id,locationId:storeId,direction:"IN",quantity:"2",
+    idempotencyKey:randomUUID(),reason:"Split tender test"});
+  const input = {paymentMethod:PaymentMethod.SPLIT,cashPortion:"800",idempotencyKey:randomUUID(),items:[{productId:splitItem.id,quantity:"2"}]};
+  await expect(finalizeSale(cashier,{...input,cashPortion:"1200",idempotencyKey:randomUUID()})).rejects.toMatchObject({code:"INVALID_SPLIT"});
+  const {sale} = await finalizeSale(cashier,input);
+  expect((await finalizeSale(cashier,input)).sale.id).toBe(sale.id);
+  await expect(finalizeSale(cashier,{...input,cashPortion:"900"})).rejects.toMatchObject({code:"IDEMPOTENCY_CONFLICT"});
+  const paid=(await getDailyClosePreview(day)).snapshot;
+  expect(paid.expectedCash.sub(before.expectedCash).toString()).toBe("800");
+  expect(paid.qrNonCashSales.sub(before.qrNonCashSales).toString()).toBe("400");
+  for (const expected of ["600","200"]) {
+    const refund=await processReturn(cashier,{sourceType:ReturnSourceType.SALE,sourceId:sale.id,
+      idempotencyKey:randomUUID(),reason:"Test partial return",items:[{originalLineId:sale.items[0].id,
+      quantity:"1",physicallyReturned:true,restockQuantity:"1"}]});
+    expect(refund.cashPortion?.toString()).toBe(expected);
+  }
+  expect((await getDailyClosePreview(day)).snapshot.expectedCash.eq(before.expectedCash)).toBe(true);
+});

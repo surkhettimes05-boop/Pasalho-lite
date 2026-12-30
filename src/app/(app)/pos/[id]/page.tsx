@@ -209,6 +209,7 @@ export default async function PosReceiptPage({
           <div>
             <span>Payment</span>
             <strong>{payment.method.replaceAll("_", " ")}</strong>
+            {payment.cashPortion && <small>Cash Rs {payment.cashPortion.toFixed(2)} · QR Rs {payment.amount.sub(payment.cashPortion).toFixed(2)}</small>}
           </div>
           <div>
             <span>Payment status</span>

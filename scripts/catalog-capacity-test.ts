@@ -14,7 +14,11 @@ import { installModernPricingMock } from "../tests/helpers/modern-pricing-mock";
 
 const prefix = `CAP${Date.now().toString(36).toUpperCase()}`;
 const importedCount = 3_000;
-const totalStressCount = 10_000;
+const extended = process.env.STORE_STRESS === "1";
+const dbUrl = new URL(process.env.DATABASE_URL ?? "");
+if (process.env.APP_ENV !== "test" || !["127.0.0.1", "localhost"].includes(dbUrl.hostname) ||
+    !/^\/pasalho_isolated_[0-9a-f]{10}$/.test(dbUrl.pathname)) throw new Error("Requires a disposable test database.");
+const totalStressCount = extended ? 20_000 : 10_000;
 const generatedCount = totalStressCount - importedCount;
 const header = "SKU,Barcode,Product Name,Category,Unit,Cost Price,Selling Price,MRP,Warehouse Minimum,Store Minimum,Active";
 const actorRecord = await prisma.user.findUniqueOrThrow({
@@ -70,6 +74,22 @@ try {
     await prisma.product.createMany({ data: batch });
   }
 
+  if (extended) {
+    // Synthetic historical volume. Real checkout and movement logic is exercised below.
+    const location = await prisma.location.findUniqueOrThrow({ where: {code:"STORE_MAIN"} });
+    const historical = await prisma.product.findUniqueOrThrow({where:{sku:prefix+"-IMP-00005"}});
+    await prisma.$executeRaw`
+      INSERT INTO "Sale" (id,"receiptNumber","storeLocationId",subtotal,total,"finalizedAt","finalizedByUserId","idempotencyKey","updatedAt")
+      SELECT 'history-'||i, 'BENCH-'||i, ${location.id},30,30,now()-interval '100 days'+i*interval '1 minute',
+        ${owner.id},'history-'||i,now() FROM generate_series(1,100000) i`;
+    await prisma.$executeRaw`
+      INSERT INTO "SaleItem" (id,"saleId","productId","skuSnapshot","productNameSnapshot",quantity,"unitPrice","lineTotal")
+      SELECT id,id,${historical.id},${historical.sku},${historical.name},1,30,30 FROM "Sale"`;
+    await prisma.$executeRaw`
+      INSERT INTO "Payment" (id,"sourceType","sourceId",method,status,amount,"collectedAt","idempotencyKey","recordedByUserId","updatedAt")
+      SELECT id,'SALE',id,'CASH','PAID',30,"finalizedAt",id,${owner.id},now() FROM "Sale"`;
+    assert(await prisma.sale.count() === 100000,"Historical load failed.");
+  }
   const catalogStarted = performance.now();
   const catalog = await getPosCatalog();
   const catalogLoadMs = performance.now() - catalogStarted;
@@ -114,7 +134,32 @@ try {
   });
   assert(sale.sale.items[0]?.skuSnapshot === checkoutProduct.sku, "Stress catalog checkout returned the wrong SKU.");
 
+  const samples: number[] = [];
+  if (extended) {
+    const products = await prisma.product.findMany({where:{sku:{in:["00002","00003","00004"].map(n=>prefix+"-IMP-"+n)}}});
+    assert(products.length===3,"Need three counter fixtures.");
+    await postPurchaseReceipt(owner,{supplierId:supplier.id,supplierReference:prefix+"-3",notes:"Parallel lanes",
+      idempotencyKey:prefix+"-lanes",items:products.map(p=>({productId:p.id,quantity:"21",unitCost:"10.00"}))});
+    for(let round=0;round<20;round++) {
+      await Promise.all(products.map(async(product,lane)=>{
+        const started=performance.now();
+        const input={idempotencyKey:prefix+"-lane-"+lane+"-"+round,paymentMethod:PaymentMethod.CASH,
+          items:[{productId:product.id,quantity:"1"}]};
+        const receipt=await finalizeSale(cashier,input);
+        samples.push(performance.now()-started);
+        assert((await finalizeSale(cashier,input)).sale.id===receipt.sale.id,"Duplicate payment on retry");
+      }));
+    }
+    const remaining=await prisma.stockBalance.findMany({where:{productId:{in:products.map(p=>p.id)}}});
+    assert(remaining.length===3 && remaining.every(r=>r.onHand.eq(1)), "Parallel stock mismatch.");
+    assert(await prisma.payment.count()===100061,"Parallel payment count mismatch.");
+    assert(percentile(samples,95)<2000 && percentile(exactSamples,95)<250,"Target latency exceeded.");
+  }
+
   console.log(JSON.stringify({
+    history:extended?100000:0,
+    parallelSales:samples.length,
+    serviceCheckoutP95Ms:samples.length ? percentile(samples,95):null,
     fixture: "synthetic-test-data-only",
     bulkImportProducts: imported.createdCount,
     stressCatalogProducts: stressProducts.length,
