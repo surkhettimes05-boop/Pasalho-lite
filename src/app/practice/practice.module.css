@@ -1,0 +1,12 @@
+.main{max-width:540px;margin:auto;padding:35px 18px;color:#133c32;font:16px/1.45 system-ui,sans-serif}
+.main h1{margin:6px 0;font-size:34px;letter-spacing:-1px}
+.main p{margin:8px 0 16px;color:#4d625b}
+.main a{display:inline-block;margin:12px 0 2px;text-decoration:underline;font-size:14px;overflow-wrap:anywhere}
+.main small{font-weight:750;letter-spacing:1px;font-size:12px;color:#156750}
+.card{padding:21px;margin:18px 0;background:white;border:1px solid #d6e1da;border-radius:20px}
+.card h2{margin:8px 0;font-size:26px}
+.card span{font-weight:500;font-size:14px}
+.card button{width:100%;background:#136342;color:white;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:650;cursor:pointer}
+.card button:disabled{opacity:.6}
+.row{display:flex;justify-content:space-between;margin:16px 0;background:#eef6ef;padding:14px;border-radius:12px;font-size:13px}
+.row strong{display:block;font-size:21px}

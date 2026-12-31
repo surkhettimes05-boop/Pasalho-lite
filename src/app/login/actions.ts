@@ -93,5 +93,5 @@ export async function loginAction(formData: FormData) {
     status: "success",
   });
 
-  redirect("/");
+  redirect("/practice");
 }

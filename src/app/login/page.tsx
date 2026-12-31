@@ -12,7 +12,7 @@ export default async function LoginPage({
   const user = await getCurrentUser();
 
   if (user) {
-    redirect("/");
+    redirect("/practice");
   }
 
   const params = await searchParams;
@@ -26,7 +26,9 @@ export default async function LoginPage({
           <p className="eyebrow">Pasalho Lite</p>
           <h1>Sign in</h1>
           <p className="muted">
-            Use your assigned staff account. Access is controlled by role.
+            {process.env.PASALHO_DEMO === "sandbox-only"
+              ? "Founding 1,000 creator practice. Use the demo password. Fictional data only."
+              : "Use your assigned staff account. Access is controlled by role."}
           </p>
         </div>
 
@@ -47,7 +49,7 @@ export default async function LoginPage({
             <input
               autoComplete="username"
               name="email"
-              placeholder="owner@example.com"
+              defaultValue="owner@pasalho.test"
               required
               type="email"
             />
