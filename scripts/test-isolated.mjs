@@ -34,7 +34,7 @@ try {
   const target = new URL(source);
   target.pathname = `/${name}`;
   const environment = { ...process.env, DATABASE_URL: target.toString() };
-  run(["node_modules/prisma/build/index.js", "migrate", "deploy"], environment);
+  run(["node_modules/prisma/build/index.js", "migrate", "deploy", "--config", "prisma7.config.ts"], environment);
   run(["--import", "tsx", "prisma/seed.ts"], environment);
   const week = process.argv.includes("--week");
   if (process.argv.includes("--restore")) {
@@ -55,7 +55,7 @@ try {
     restoreCreated = true;
     runPostgres("pg_restore", [
       ...connection, "--dbname", restoreName,
-      "--exit-on-error", "--no-owner", "--no-privileges", dumpPath,
+      "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges", dumpPath,
     ], pgEnvironment);
     const restored = new URL(source);
     restored.pathname = `/${restoreName}`;
@@ -64,10 +64,11 @@ try {
       SOURCE_DATABASE_URL: target.toString(),
       RESTORE_DATABASE_URL: restored.toString(),
     });
-    run(["node_modules/prisma/build/index.js", "migrate", "deploy"], {
+    run(["node_modules/prisma/build/index.js", "migrate", "deploy", "--config", "prisma7.config.ts"], {
       ...environment,
       DATABASE_URL: restored.toString(),
     });
+    run(["--conditions=react-server","--import","tsx","scripts/restore-smoke.ts"], {...environment,DATABASE_URL:restored.toString()});
     console.log(JSON.stringify({backupMs:Math.ceil(recoveryStart-backupStart),restoreAndVerifyMs:Math.ceil(performance.now()-recoveryStart),writesDuringBackup:0}));
   } else if (week || process.argv.includes("--canonical")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts", ...(week ? ["--week"] : [])], environment);

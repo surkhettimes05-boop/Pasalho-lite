@@ -95,39 +95,13 @@ export async function calculateSnapshot(
       amount: true,
     },
   });
-  const cashPos = await tx.payment.aggregate({
-    where: {
-      sourceType: PaymentSourceType.SALE,
-      method: PaymentMethod.CASH,
-      collectedAt: {
-        gte: start,
-        lt: end,
-      },
-    },
-    _sum: { amount: true },
+  const payments = await tx.payment.groupBy({
+    by: ["sourceType", "method"],
+    where: { collectedAt: { gte: start, lt: end } },
+    _sum: { amount: true, cashPortion: true, cardPortion: true },
   });
-  const codCollected = await tx.payment.aggregate({
-    where: {
-      sourceType: PaymentSourceType.CUSTOMER_ORDER,
-      method: PaymentMethod.COD,
-      collectedAt: {
-        gte: start,
-        lt: end,
-      },
-    },
-    _sum: { amount: true },
-  });
-  const qrSales = await tx.payment.aggregate({
-    where: {
-      sourceType: PaymentSourceType.SALE,
-      method: PaymentMethod.QR_NON_CASH,
-      collectedAt: {
-        gte: start,
-        lt: end,
-      },
-    },
-    _sum: { amount: true },
-  });
+  const tender = (method: PaymentMethod, source: PaymentSourceType = PaymentSourceType.SALE) =>
+    payments.find(p => p.sourceType === source && p.method === method)?._sum;
   const pendingCod = await tx.customerOrder.aggregate({
     where: {
       createdAt: { lt: end },
@@ -170,17 +144,13 @@ export async function calculateSnapshot(
     ),
   );
 
-  const split = await tx.payment.aggregate({
-    where: {sourceType:PaymentSourceType.SALE,method:PaymentMethod.SPLIT,collectedAt:{gte:start,lt:end}},
-    _sum:{amount:true,cashPortion:true,cardPortion:true},
-  });
-  const cards=await tx.payment.aggregate({where:{sourceType:"SALE",method:"CARD",collectedAt:{gte:start,lt:end}},_sum:{amount:true}});
-  const cardSales=new Prisma.Decimal(cards._sum.amount??0).add(split._sum.cardPortion??0);
-  const splitCash = split._sum.cashPortion ?? new Prisma.Decimal(0);
-  const cashPosSales = splitCash.add(cashPos._sum.amount ?? 0);
-  const codCashCollected =
-    codCollected._sum.amount ?? new Prisma.Decimal(0);
-  const qrNonCashSales = new Prisma.Decimal(split._sum.amount ?? 0).sub(splitCash).sub(split._sum.cardPortion??0).add(qrSales._sum.amount ?? 0);
+  const split = tender(PaymentMethod.SPLIT);
+  const splitCash = split?.cashPortion ?? new Prisma.Decimal(0);
+  const cardSales = new Prisma.Decimal(tender(PaymentMethod.CARD)?.amount ?? 0).add(split?.cardPortion ?? 0);
+  const cashPosSales = splitCash.add(tender(PaymentMethod.CASH)?.amount ?? 0);
+  const codCashCollected = tender(PaymentMethod.COD, PaymentSourceType.CUSTOMER_ORDER)?.amount ?? new Prisma.Decimal(0);
+  const qrNonCashSales = new Prisma.Decimal(split?.amount ?? 0).sub(splitCash)
+    .sub(split?.cardPortion ?? 0).add(tender(PaymentMethod.QR_NON_CASH)?.amount ?? 0);
   const pendingCodAmount =
     pendingCod._sum.total ?? new Prisma.Decimal(0);
 
@@ -215,25 +185,27 @@ function ensureDateNotFuture(key: string) {
 }
 
 export async function getDailyClosePreview(operatingDateKey: string) {
-  ensureDateNotFuture(operatingDateKey);
-
-  return prisma.$transaction(async (tx) => {
-    const store = await getStore(tx);
-    const snapshot = await calculateSnapshot(tx, operatingDateKey, store.id);
-    const activeClose = await tx.dailyClose.findFirst({
-      where: {
-        storeLocationId: store.id,
-        operatingDate: snapshot.operatingDate,
-        status: DailyCloseStatus.CLOSED,
-      },
-      // Preview callers only need the link target. Avoid loading the two user
-      // relations here: Prisma may resolve them as parallel queries on this
-      // transaction's single PostgreSQL client.
-      select: { id: true },
-    });
-
-    return { snapshot, activeClose, store };
+  return prisma.$transaction(tx => readDailyClosePreview(tx, operatingDateKey), {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
   });
+}
+
+export async function readDailyClosePreview(tx: Prisma.TransactionClient, operatingDateKey: string) {
+  ensureDateNotFuture(operatingDateKey);
+  const store = await getStore(tx);
+  const snapshot = await calculateSnapshot(tx, operatingDateKey, store.id);
+  const activeClose = await tx.dailyClose.findFirst({
+    where: {
+      storeLocationId: store.id,
+      operatingDate: snapshot.operatingDate,
+      status: DailyCloseStatus.CLOSED,
+    },
+    // Preview callers only need the link target. Avoid loading the two user
+    // relations here: Prisma may resolve them as parallel queries on this
+    // transaction's single PostgreSQL client.
+    select: { id: true },
+  });
+  return { snapshot, activeClose, store };
 }
 
 export async function closeOperatingDay(

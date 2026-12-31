@@ -1,4 +1,5 @@
 import "../tests/setup-env";
+import { getDashboardReport } from "../src/modules/reports/report.service";
 import { File } from "node:buffer";
 import { setTimeout as wait } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
@@ -135,6 +136,7 @@ try {
   });
   assert(sale.sale.items[0]?.skuSnapshot === checkoutProduct.sku, "Stress catalog checkout returned the wrong SKU.");
 
+  const dashboardSamples: number[] = [];
   const samples: number[] = [];
   const stages: {rate:number; sales:number; elapsedMs:number; p95Ms:number}[]=[];
   if (extended) {
@@ -157,7 +159,14 @@ try {
       for(let i=0;i<count;i++,round++) {
       if(rate) await wait(Math.max(0,start+i*60000/rate-performance.now()));
 
-      await Promise.all(products.map(async(product,lane)=>{
+      const dashboards = lanes.map(async lane => {
+        const begin = performance.now();
+        const view = await getDashboardReport(lane.role);
+        dashboardSamples.push(performance.now()-begin);
+        assert(view.lowStock.length===20 && view.lowStockCount>=totalStressCount-4, "Stock exceptions truncated");
+        assert(view.posSalesValue.eq(view.cashCollected), "Inconsistent snapshot during checkout");
+      });
+      await Promise.all([...dashboards,...products.map(async(product,lane)=>{
         const started=performance.now();
         const input={idempotencyKey:prefix+"-lane-"+lane+"-"+round,paymentMethod:PaymentMethod.CASH,
           items:[{productId:product.id,quantity:"1"}]};
@@ -167,7 +176,7 @@ try {
         const receipt=await finalizeSale(lanes[lane],input);
         samples.push(performance.now()-started);
         assert((await finalizeSale(lanes[lane],input)).sale.id===receipt.sale.id,"Duplicate payment on retry");
-      }));
+      })]);
     }
       const elapsedMs=Math.ceil(performance.now()-start);
       const p95Ms=percentile(samples.slice(offset),95);
@@ -188,6 +197,7 @@ try {
 
   console.log(JSON.stringify({
     history:extended?100000:0,
+    dashboards:dashboardSamples.length,dashboardP95Ms:dashboardSamples.length?percentile(dashboardSamples,95):null,
     stages,parallelSales:samples.length,
     serviceCheckoutP95Ms:samples.length ? percentile(samples,95):null,
     fixture: "synthetic-test-data-only",

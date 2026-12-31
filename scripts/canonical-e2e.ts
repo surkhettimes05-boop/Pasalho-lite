@@ -1,3 +1,4 @@
+import { founderPass } from "../tests/helpers/founder";
 import "../tests/setup-env";
 import { mock } from "node:test";
 import { book, finance } from "../src/modules/reports/books";
@@ -154,8 +155,9 @@ const posCreator = await createCreator(owner, {
 });
 const posMember = await enrollLiteMember(owner, {
   customerId: posCustomer.id,
-  tier: "REGISTERED_MEMBER",
-  creatorCode: posCreator.code,
+  tier: "FOUNDING_1000",
+  creatorCode: null,
+  founderPass: await founderPass(posCustomer.id, posCreator.code),
   phoneVerified: true,
   verificationMethod: "IN_PERSON",
   verificationNote: "Canonical owner confirmed customer phone in person",

@@ -13,6 +13,5 @@ function createPrismaClient() {
 
 export const prisma = globalForPrisma.prisma ?? createPrismaClient();
 
-if (env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+// Next may load multiple server bundles in one process. Share a single pool.
+globalForPrisma.prisma = prisma;

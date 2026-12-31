@@ -10,6 +10,6 @@ if [[ ! -s "$BACKUP_FILE" ]]; then
   exit 1
 fi
 
-pg_restore "$BACKUP_FILE"   --dbname="$RESTORE_DATABASE_URL"   --clean   --if-exists   --no-owner   --no-privileges
+pg_restore "$BACKUP_FILE"   --dbname="$RESTORE_DATABASE_URL"   --single-transaction --exit-on-error --clean --if-exists   --no-owner   --no-privileges
 
 echo "Restore completed into configured RESTORE_DATABASE_URL."

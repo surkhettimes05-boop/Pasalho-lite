@@ -43,6 +43,7 @@ const required = [
   "Transfer",
   "Customer",
   "Creator",
+  "FounderLink",
   "MemberPriceRule",
   "LocalPricingQuote",
   "CreatorCommissionEntry",
