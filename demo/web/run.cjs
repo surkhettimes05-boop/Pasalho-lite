@@ -13,7 +13,7 @@ create table customer_external_identities(customer_id uuid, provider text, provi
 create table customer_audit_log(customer_id uuid,entity_type text,entity_id uuid,action text,new_values jsonb,performed_by text);
 create table web_orders(id uuid primary key,status text,payment_status text);`);
 for(let f of fs.readdirSync(__dirname+'/database').filter(f=>f.endsWith('.sql')).sort())await q(fs.readFileSync(__dirname+'/database/'+f,'utf8'));
-await q("insert into creators(creator_code,display_name,referral_slug,created_by) values('PAS-HARI','Hari','hari','qa')");
+await q("insert into creators(creator_code,display_name,referral_slug,created_by,contact_phone,contact_email) values('PAS-HARI','Hari','hari','qa','+9779812345678','hari@example.test')");
  await q(`INSERT INTO "Creator"(id,code,name,phone,"updatedAt") VALUES(gen_random_uuid(),'PAS-HARI','Hari','+9779812345678',now())`);
 }
 async function signup(mode){

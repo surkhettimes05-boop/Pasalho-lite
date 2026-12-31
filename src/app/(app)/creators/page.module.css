@@ -1,0 +1,75 @@
+.summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+.list,
+.search,
+.share {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.list {
+  overflow: auto;
+  padding: 12px 0;
+  max-width: 100%;
+}
+.list a {
+  white-space: nowrap;
+  background: #f0f5f2;
+  padding: 10px 14px;
+  border-radius: 12px;
+  text-decoration: none;
+  color: #145137;
+}
+.list a[aria-current] {
+  background: #145137;
+  color: white;
+}
+.share {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.share div {
+  flex: 1;
+  min-width: min(230px, 100%);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.grid details {
+  margin-top: 18px;
+  cursor: pointer;
+}
+.money > div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #dee6e1;
+}
+.money dd {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.money > div:last-child {
+  font-weight: bold;
+  color: #125038;
+}
+.pay {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.check input {
+  width: auto;
+  min-height: 0;
+}
+.search input {
+  min-width: 0;
+  flex: 1;
+}

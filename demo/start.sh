@@ -26,4 +26,10 @@ export NODE_PATH="$PWD/demo/runtime/node_modules"
 node --conditions=react-server --import tsx demo/web/run.cjs initialize
 unset DEMO_OWNER_HASH DEMO_CASHIER_HASH DEMO_LOGIN_CHECK
 node --conditions=react-server --import tsx demo/check-dashboard.mjs
+export CREATOR_API_ORIGIN=http://127.0.0.1:3877 CREATOR_SITE_ORIGIN="$APP_URL" CREATOR_LITE_ORIGIN="http://127.0.0.1:${PORT:-3020}"
+export LITE_CREATOR_TOKEN=$(node -e 'console.log(require("crypto").randomBytes(48).toString("hex"))')
+export CREATOR_STATEMENT_TOKEN=$(node -e 'console.log(require("crypto").randomBytes(48).toString("hex"))')
+node --conditions=react-server --import tsx demo/web/bridge.cjs &
+bridge=$!
+trap 'kill "$bridge" 2>/dev/null || true; "$bin/pg_ctl" -D "$data/db" -m fast stop >/dev/null || true' EXIT
 node node_modules/next/dist/bin/next start -H 0.0.0.0 -p "${PORT:-3020}"

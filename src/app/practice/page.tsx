@@ -67,6 +67,7 @@ export default async function Practice({searchParams}:{searchParams:Promise<{err
  </section>
  }));
  return <main className={styles.main}><small>PASALHO LITE　 /　 PRACTICE STORE</small><h1>Founding 1,000</h1>
+ <p><a href="/creators">Creator management →</a> · <a href="/creator">View Hari’s dashboard →</a></p>
  <p>Compare two shoppers buying the same 1 kg bag of rice. Each tap records one practice sale after signup.</p>
  {params.error&&<p role="alert">Could not finish. Check the sale count before trying again.</p>}
  {cards}

@@ -45,7 +45,8 @@
     "react-dom": "19.3.0",
     "read-excel-file": "9.2.0",
     "server-only": "0.0.1",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
