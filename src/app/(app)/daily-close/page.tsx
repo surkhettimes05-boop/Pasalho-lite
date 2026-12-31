@@ -174,7 +174,8 @@ export default async function DailyClosePage({
 
           <aside className="close-side-facts" aria-label="Non-cash context">
             <div>
-              <span>QR / non-cash sales</span>
+              <span>Card sales</span><strong>Rs {s.cardSales.toFixed(2)}</strong>
+              <span>QR sales</span>
               <strong>Rs {s.qrNonCashSales.toFixed(2)}</strong>
               <small>Not included in drawer cash.</small>
             </div>

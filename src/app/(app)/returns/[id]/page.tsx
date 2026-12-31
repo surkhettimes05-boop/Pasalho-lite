@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ReturnSourceType, Role } from "@/generated/prisma/client";
@@ -21,6 +22,7 @@ export default async function ReturnDetailPage({
 
   if (!record) notFound();
 
+  const refunds=await prisma.refundAllocation.findMany({where:{returnId:id}});
   const sourceHref =
     record.sourceType === ReturnSourceType.SALE
       ? `/pos/${record.sourceId}`
@@ -62,7 +64,7 @@ export default async function ReturnDetailPage({
         <article className="summary-card">
           <span>Refund</span>
           <strong>Rs {record.refundAmount.toFixed(2)}</strong>
-          {record.cashPortion && <small>Refund cash Rs {record.cashPortion.toFixed(2)} · manually refund QR Rs {record.refundAmount.sub(record.cashPortion).toFixed(2)}</small>}
+          {refunds.map(r=><small key={r.allocationId}>Refund {r.allocationId.split(":").at(-1)} Rs {r.amount.toFixed(2)} {r.allocationId.endsWith(":CASH")?"":"· complete manually with provider"}</small>)}
           <small>{record.refundMethod?.replaceAll("_", " ") ?? "No money collected"}</small>
         </article>
         <article className="summary-card">

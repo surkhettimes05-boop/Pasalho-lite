@@ -172,13 +172,15 @@ export async function calculateSnapshot(
 
   const split = await tx.payment.aggregate({
     where: {sourceType:PaymentSourceType.SALE,method:PaymentMethod.SPLIT,collectedAt:{gte:start,lt:end}},
-    _sum:{amount:true,cashPortion:true},
+    _sum:{amount:true,cashPortion:true,cardPortion:true},
   });
+  const cards=await tx.payment.aggregate({where:{sourceType:"SALE",method:"CARD",collectedAt:{gte:start,lt:end}},_sum:{amount:true}});
+  const cardSales=new Prisma.Decimal(cards._sum.amount??0).add(split._sum.cardPortion??0);
   const splitCash = split._sum.cashPortion ?? new Prisma.Decimal(0);
   const cashPosSales = splitCash.add(cashPos._sum.amount ?? 0);
   const codCashCollected =
     codCollected._sum.amount ?? new Prisma.Decimal(0);
-  const qrNonCashSales = new Prisma.Decimal(split._sum.amount ?? 0).sub(splitCash).add(qrSales._sum.amount ?? 0);
+  const qrNonCashSales = new Prisma.Decimal(split._sum.amount ?? 0).sub(splitCash).sub(split._sum.cardPortion??0).add(qrSales._sum.amount ?? 0);
   const pendingCodAmount =
     pendingCod._sum.total ?? new Prisma.Decimal(0);
 
@@ -198,7 +200,7 @@ export async function calculateSnapshot(
     cashRefunds,
     cashExpenses,
     expectedCash,
-    qrNonCashSales,
+    qrNonCashSales,cardSales,
     pendingCodAmount,
   };
 }
@@ -362,7 +364,7 @@ export async function closeOperatingDay(
             expectedCash: snapshot.expectedCash,
             actualCash,
             variance,
-            qrNonCashSales: snapshot.qrNonCashSales,
+            qrNonCashSales: snapshot.qrNonCashSales,cardSales:snapshot.cardSales,
             pendingCodAmount: snapshot.pendingCodAmount,
             notes: parsed.notes,
             status: DailyCloseStatus.CLOSED,

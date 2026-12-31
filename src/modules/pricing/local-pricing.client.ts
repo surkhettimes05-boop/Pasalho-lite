@@ -37,12 +37,17 @@ async function calculate(input: QuoteInput): Promise<PricingQuotePayload> {
   const store = await prisma.location.findUnique({ where: { id: input.storeReference } });
   if (!store || store.code !== "STORE_MAIN" || !store.active) throw new BusinessError("STORE_NOT_FOUND", "The V1 store is unavailable.");
   const membership = await currentMembership(input.customerReference);
-  const products = await prisma.product.findMany({ where: { sku: { in: input.items.map((item) => item.sku) } } });
+  const products = await prisma.product.findMany({ include:{stockBalances:{where:{locationId:store.id}}},where: { sku: { in: input.items.map((item) => item.sku) } } });
   if (products.length !== input.items.length || products.some((product) => !product.active)) throw new BusinessError("PRODUCT_NOT_AVAILABLE", "A cart product is unavailable.");
   const now = new Date();
   const rules = membership.status === "ACTIVE" && membership.tier
     ? await prisma.memberPriceRule.findMany({ where: { productId: { in: products.map((product) => product.id) }, tier: membership.tier, channel: input.channel, active: true, startsAt: { lte: now }, endsAt: { gt: now } } })
     : [];
+  const ids=products.map(p=>p.id);
+  const offers=input.channel==="POS"?await prisma.offer.findMany({
+    where:{active:true,productId:{in:ids},startsAt:{lte:now},endsAt:{gt:now}},
+    orderBy:[{discount:"desc"},{id:"asc"}],
+  }):[];
   const productsBySku = new Map(products.map((product) => [product.sku, product]));
   const rulesByProduct = new Map(rules.map((rule) => [rule.productId, rule]));
   let subtotal = new Prisma.Decimal(0);
@@ -52,7 +57,12 @@ async function calculate(input: QuoteInput): Promise<PricingQuotePayload> {
     const quantity = new Prisma.Decimal(command.quantity);
     const rule = rulesByProduct.get(product.id);
     const eligible = rule && rule.memberPrice.lessThanOrEqualTo(product.sellingPrice) && rule.memberPrice.greaterThanOrEqualTo(product.costPrice);
-    const applied = eligible ? rule.memberPrice : product.sellingPrice;
+    const member = eligible ? rule.memberPrice : product.sellingPrice;
+    const floor=Prisma.Decimal.max(product.costPrice,product.stockBalances[0]?.averageUnitCost??0);
+    const offer=offers.find(o=>o.productId===product.id && quantity.gte(o.minQty) &&
+      (!o.companionId || ids.includes(o.companionId)) && product.sellingPrice.sub(o.discount).gte(floor)
+      && product.sellingPrice.gt(o.discount) && product.sellingPrice.sub(o.discount).lt(member));
+    const applied=offer?product.sellingPrice.sub(offer.discount):member;
     const regularLine = product.sellingPrice.mul(quantity).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
     const lineTotal = applied.mul(quantity).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
     const lineDiscount = regularLine.sub(lineTotal);
@@ -65,8 +75,8 @@ async function calculate(input: QuoteInput): Promise<PricingQuotePayload> {
       appliedUnitPrice: money(applied),
       lineDiscount: money(lineDiscount),
       lineTotal: money(lineTotal),
-      promotionReference: eligible ? rule.id : null,
-      promotionSnapshot: eligible ? { id: rule.id, name: `Lite member price: ${product.sku}`, version: rule.version } : null,
+      promotionReference: offer?offer.id:eligible ? rule.id : null,
+      promotionSnapshot: offer?{id:offer.id,name:offer.name,version:1}:eligible ? { id: rule.id, name: `Lite member price: ${product.sku}`, version: rule.version } : null,
     };
   });
   return pricingQuotePayloadSchema.parse({

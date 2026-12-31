@@ -182,6 +182,25 @@ try {
   await page.getByLabel("Scan barcode or search products").press("Enter");
   await check(page.locator('[name=quantity_0]')).toHaveValue("6");
   console.log("Stock control browser rehearsal passed");
+  await page.keyboard.press("F9");
+  await check(page.locator("#receipt-search")).toBeFocused();
+  await page.keyboard.press("F8");
+  await check(page.locator("#payment-start")).toBeFocused();
+  await page.getByLabel("Split payment").check();
+  await page.locator('[name=cashPortion]').fill("50");
+  await check(page.getByText("QR remainder Rs 70.00")).toBeVisible();
+  await page.locator('[name=tendered]').fill("100");
+  await check(page.getByText("Change Rs 50.00")).toBeVisible();
+  await page.locator('[name=qrRef]').fill("REF"+suffix);
+  await page.getByLabel(/I verified the payment/).check();
+  await page.getByRole("button",{name:"Finalize sale"}).click();
+  await check(page.getByText(/settlement PENDING/)).toBeVisible();
+  await page.goto("/checkout-control");
+  await check(page.getByText("QR PENDING · 1 · Rs 70.00")).toBeVisible();
+  await page.locator('[name=statement]').fill("event,method,reference,amount,state\nEV"+suffix+",QR,REF"+suffix+",70.00,CONFIRMED");
+  await page.getByRole("button",{name:/Import statement/}).click();
+  await check(page.getByText(/New confirmations Rs 70.00/)).toBeVisible();
+  console.log("Checkout browser rehearsal passed");
 } finally {
   if (browser) await browser.close();
   if (app) {

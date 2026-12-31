@@ -55,6 +55,7 @@ export default async function PosReceiptPage({
   }
 
   const { sale, payment, loyaltyTransaction } = result;
+  const tenders=await prisma.paymentAllocation.findMany({where:{paymentId:payment.id}});
   const allocations = await prisma.$queryRaw<{productId:string; code:string; units:string}[]>`
     SELECT m."productId", l.code, u.quantity::text AS units
     FROM "InventoryMovement" m JOIN "LotUse" u ON u."movementId"=m.id
@@ -166,7 +167,7 @@ export default async function PosReceiptPage({
                     {allocations.filter(a => a.productId === item.productId).map((a,i) =>
                       <small key={i}> · Lot {a.code} × {a.units}</small>)}
                   </td>
-                  <td>{item.quantity.toString()}</td>
+                  <td>{item.quantity.toString()} {item.unitSnapshot}</td>
                   <td>
                     Rs {(item.regularUnitPrice ?? item.unitPrice).toFixed(2)}
                   </td>
@@ -209,7 +210,8 @@ export default async function PosReceiptPage({
           <div>
             <span>Payment</span>
             <strong>{payment.method.replaceAll("_", " ")}</strong>
-            {payment.cashPortion && <small>Cash Rs {payment.cashPortion.toFixed(2)} · QR Rs {payment.amount.sub(payment.cashPortion).toFixed(2)}</small>}
+            {tenders.map(t=><small key={t.id}>{t.method} Rs {t.amount.toFixed(2)} {t.method!=="CASH" && " · settlement "+t.state}</small>)}
+            {payment.tendered && <small>Cash received Rs {payment.tendered.toFixed(2)} · Change Rs {payment.tendered.sub(payment.cashPortion??payment.amount).toFixed(2)}</small>}
           </div>
           <div>
             <span>Payment status</span>

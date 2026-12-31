@@ -15,7 +15,10 @@ import { getPosCatalog, getSalePage } from "@/modules/pos/pos.service";
 const errors: Record<string, string> = {
   SHIFT_REQUIRED: "Open your register shift under Daily close before posting.",
   STORE_NOT_FOUND: "The Pasalho Store location is unavailable.",
-  INVALID_SPLIT: "Enter a cash amount above zero and below the bill total.",
+  INVALID_SPLIT:"Check the cash and card amounts. QR covers any remainder.",
+  INVALID_TENDER:"Check cash received and merchant references.",
+  REFERENCE_USED:"Reference already recorded. Check the earlier receipt before retrying.",
+  WHOLE_UNIT:"Use whole numbers for packaged items.",
   CASH_DAY_CLOSED: "The day is closed. Ask the owner to review it before billing.",
   LOT_UNAVAILABLE: "Not enough unexpired stock. Refresh the catalogue.",
   PRODUCT_NOT_AVAILABLE: "One or more products cannot be sold.",
@@ -46,13 +49,13 @@ export const dynamic = "force-dynamic";
 export default async function PosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; receipt?:string }>;
 }) {
   const actor = await requirePageRole([Role.OWNER_ADMIN, Role.CASHIER_STORE]);
   const params = await searchParams;
   const [products, recent] = await Promise.all([
     getPosCatalog(),
-    getSalePage(1, 10),
+    getSalePage(1, 10,params.receipt?.trim().slice(0,100)),
   ]);
 
   return (
@@ -66,6 +69,7 @@ export default async function PosPage({
             cumulative loyalty earning.
           </p>
         </div>
+        {actor.role===Role.OWNER_ADMIN && <Link href="/checkout-control">Offers and settlements</Link>}
         <span className="status-badge">{products.length} sellable SKUs</span>
         <Link className="secondary-light-button" href="/offline-pos.html">
           Offline cash terminal
@@ -93,7 +97,9 @@ export default async function PosPage({
         <div className="panel-heading">
           <div>
             <p className="eyebrow">Receipts</p>
-            <h3>Recent sales</h3>
+            <h3>{params.receipt?"Receipt matches":"Recent sales"}</h3>
+            <form method="get" target="_blank" rel="noopener"><label>Receipt number<input id="receipt-search" name="receipt" maxLength={100} defaultValue={params.receipt}/></label>
+              <button>Find receipt</button> <Link href="/pos">Clear</Link></form>
           </div>
         </div>
 

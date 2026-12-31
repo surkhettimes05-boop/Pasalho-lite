@@ -1,3 +1,4 @@
+import { allowsFraction } from "./units";
 import { saleableLots } from "@/modules/inventory/lots";
 import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
 import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
@@ -116,6 +117,9 @@ function sameFinalizeCommand(
 ) {
   if (
     existing.payment?.method !== parsed.paymentMethod ||
+    existing.payment.cardRef!==(parsed.cardRef??null) || existing.payment.qrRef!==(parsed.qrRef??null) ||
+    !existing.payment.cardPortion.eq(parsed.cardPortion??0) ||
+    (existing.payment.tendered?.toFixed(2)??null)!==(parsed.tendered?new Prisma.Decimal(parsed.tendered).toFixed(2):null) ||
     (parsed.cashPortion !== undefined && !existing.payment.cashPortion?.eq(parsed.cashPortion)) ||
     existing.sale.customerId !== (parsed.customerId ?? null)
   ) {
@@ -238,6 +242,7 @@ async function finalizeSaleTransaction(
       let subtotal = new Prisma.Decimal(0);
       const preparedItems: Array<{
         productId: string;
+        unitSnapshot:string;
         skuSnapshot: string;
         productNameSnapshot: string;
         quantity: Prisma.Decimal;
@@ -264,6 +269,7 @@ async function finalizeSaleTransaction(
         }
 
         const quantity = new Prisma.Decimal(commandItem.quantity);
+        if(!allowsFraction(product.unit) && !quantity.isInteger()) throw new BusinessError("WHOLE_UNIT","Use whole units.");
         const balance = product.stockBalances[0];
         const onHand = balance?.onHand ?? new Prisma.Decimal(0);
         const reserved = balance?.reserved ?? new Prisma.Decimal(0);
@@ -295,7 +301,14 @@ async function finalizeSaleTransaction(
         }
         if (quoteItem.promotionReference) {
           const rule = await tx.memberPriceRule.findUnique({ where: { id: quoteItem.promotionReference } });
-          if (!rule || !rule.active || rule.productId !== product.id || rule.channel !== "POS" ||
+          if(!rule){
+            const offer=await tx.offer.findUnique({where:{id:quoteItem.promotionReference}});
+            const floor=Prisma.Decimal.max(product.costPrice,balance?.averageUnitCost??0);
+            if(!offer || !offer.active || offer.productId!==product.id || offer.startsAt>new Date() || offer.endsAt<=new Date()
+              || offer.minQty.gt(quantity) || (offer.companionId && !productIds.includes(offer.companionId))
+              || !unitPrice.sub(offer.discount).eq(quoteItem.appliedUnitPrice) || floor.gt(quoteItem.appliedUnitPrice))
+              throw new BusinessError("QUOTE_MISMATCH","Offer changed. Request a new quote.");
+          }else if (!rule.active || rule.productId !== product.id || rule.channel !== "POS" ||
               rule.tier !== pricingQuote.membershipTier || rule.version !== quoteItem.promotionSnapshot?.version ||
               !rule.memberPrice.equals(quoteItem.appliedUnitPrice) || rule.startsAt > new Date() || rule.endsAt <= new Date()) {
             throw new BusinessError("QUOTE_MISMATCH", "Member price changed. Request a new quote.");
@@ -311,6 +324,7 @@ async function finalizeSaleTransaction(
         subtotal = subtotal.add(regularLineTotal);
         preparedItems.push({
           productId: product.id,
+          unitSnapshot:product.unit,
           skuSnapshot: product.sku,
           productNameSnapshot: product.name,
           quantity,
@@ -331,9 +345,16 @@ async function finalizeSaleTransaction(
       const discountTotal = new Prisma.Decimal(pricingQuote.discountTotal);
       const total = new Prisma.Decimal(pricingQuote.finalTotal);
       const cashPortion = parsed.cashPortion ? new Prisma.Decimal(parsed.cashPortion) : null;
-      if (cashPortion && (cashPortion.lte(0) || cashPortion.gte(total))) {
-        throw new BusinessError("INVALID_SPLIT", "Cash and QR amounts must both be positive.");
-      }
+      const cardPortion=new Prisma.Decimal(parsed.cardPortion??0);
+      const cash=parsed.paymentMethod==="CASH"?total:cashPortion??new Prisma.Decimal(0);
+      const card=parsed.paymentMethod==="CARD"?total:cardPortion;
+      const qr=total.sub(cash).sub(card);
+      if(total.lte(0)||qr.lt(0)||(parsed.paymentMethod==="SPLIT" && [cash,card,qr].filter(n=>n.gt(0)).length<2))
+        throw new BusinessError("INVALID_SPLIT","Check the amounts for each tender.");
+      if((parsed.tendered && (cash.isZero() || cash.gt(parsed.tendered))) ||
+          (card.gt(0)!==!!parsed.cardRef) || (qr.isZero() && parsed.qrRef) ||
+          (qr.gt(0) && !parsed.qrRef && process.env.APP_ENV==="production"))
+        throw new BusinessError("INVALID_TENDER","Check cash and provider references.");
       if (
         !subtotal.equals(pricingQuote.subtotal) ||
         !subtotal.sub(discountTotal).equals(total)
@@ -387,7 +408,7 @@ async function finalizeSaleTransaction(
           sourceType: PaymentSourceType.SALE,
           sourceId: sale.id,
           method: parsed.paymentMethod,
-          cashPortion,
+          cashPortion,cardPortion,tendered:parsed.tendered,qrRef:parsed.qrRef,cardRef:parsed.cardRef,
           status: PaymentStatus.PAID,
           amount: total,
           collectedAt: now,
@@ -509,6 +530,7 @@ export async function finalizeSale(
         if (replayAfterConflict) {
           return replayAfterConflict;
         }
+        if(parsed.cardRef || parsed.qrRef) throw new BusinessError("REFERENCE_USED","Check the original receipt.");
       }
 
       throw error;
@@ -604,18 +626,19 @@ export async function getSaleById(saleId: string) {
   return { sale, payment, loyaltyTransaction };
 }
 
-export async function getSalePage(page = 1, pageSize = 30) {
+export async function getSalePage(page = 1, pageSize = 30, receipt = "") {
+  const where=receipt?{receiptNumber:{contains:receipt,mode:Prisma.QueryMode.insensitive}}:{};
   const normalizedPage = Math.max(1, page);
   const normalizedPageSize = Math.min(Math.max(pageSize, 1), 100);
 
   const [sales, total] = await Promise.all([
-    prisma.sale.findMany({
+    prisma.sale.findMany({where,
       orderBy: { finalizedAt: "desc" },
       skip: (normalizedPage - 1) * normalizedPageSize,
       take: normalizedPageSize,
       include: saleInclude,
     }),
-    prisma.sale.count(),
+    prisma.sale.count({where}),
   ]);
 
   const saleIds = sales.map((sale) => sale.id);

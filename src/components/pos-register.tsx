@@ -1,10 +1,11 @@
 "use client";
 
+import { allowsFraction } from "@/modules/pos/units";
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { createPosProductSearchIndex } from "@/modules/pos/product-search";
 import type { IssuedPricingQuote } from "@/modules/pricing/pricing.schemas";
 
-type PosPaymentMethod = "SPLIT" | "CASH" | "QR_NON_CASH";
+type PosPaymentMethod = "CARD" | "SPLIT" | "CASH" | "QR_NON_CASH";
 
 type PosProduct = {
   id: string;
@@ -82,6 +83,21 @@ export function PosRegister({
   const storageKey = "pasalho.held.v1." + cashierId;
   const [holdNotice, setHoldNotice] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [card,setCard]=useState("");
+  const [received,setReceived]=useState("");
+  useEffect(()=>{
+    function keys(event:KeyboardEvent){
+      if(event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+      const target=({"F2":"scan-product","F4":"hold-cart","F8":"payment-start","F9":"receipt-search"} as Record<string,string>)[event.key];
+      if(!target)return;
+      event.preventDefault();
+      const el=document.getElementById(target);
+      if(target==="hold-cart")el?.click();
+      else el?.focus();
+    }
+    window.addEventListener("keydown",keys);
+    return ()=>window.removeEventListener("keydown",keys);
+  },[]);
   const [splitCash,setSplitCash] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>("CASH");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -284,7 +300,7 @@ export function PosRegister({
         setHoldNotice("Cart restored. Verify quantities and current prices before payment.");
       }
       clearCustomer();
-      setSplitCash("");
+      setSplitCash("");setCard("");setReceived("");
       setPaymentMethod("CASH");
     } catch {
       setHoldNotice("Unable to access this tab’s held cart. Check browser storage.");
@@ -370,8 +386,13 @@ export function PosRegister({
     setQuoteRevision((current) => current + 1);
   }
 
-  const qrCents = pricingQuote && /^\d{1,12}(?:\.\d{1,2})?$/.test(splitCash)
-    ? Math.round(Number(pricingQuote.finalTotal)*100) - Math.round(Number(splitCash)*100) : 0;
+  const cents=(v:string)=>Math.round(Number(v||0)*100);
+  const due=cents(pricingQuote?.finalTotal??"0");
+  const cash=paymentMethod==="CASH"?due:paymentMethod==="SPLIT"?cents(splitCash):0;
+  const cardPaid=paymentMethod==="CARD"?due:paymentMethod==="SPLIT"?cents(card):0;
+  const qrCents=due-cash-cardPaid;
+  const badSplit=paymentMethod==="SPLIT" && (qrCents<0 || [cash,cardPaid,qrCents].filter(n=>n>0).length<2);
+  const badQty=cart.some(l=>!allowsFraction(productById.get(l.productId)?.unit??"") && !Number.isInteger(Number(l.quantity)));
   const quoteReady = pricingQuote !== null && !pricingBusy;
 
   return (
@@ -391,7 +412,7 @@ export function PosRegister({
         <form className="pos-search" onSubmit={submitSearch}>
           <input
             autoFocus
-            aria-label="Scan barcode or search products"
+            id="scan-product" aria-label="Scan barcode or search products"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Scan barcode, enter SKU, or search product"
@@ -401,7 +422,7 @@ export function PosRegister({
           </button>
         </form>
         <p className="pos-keyboard-hint">
-          Scanner tip: barcode or exact SKU + Enter adds the product immediately.
+          F2 scan · F4 hold or resume · F8 payment · F9 find receipt
         </p>
 
         <div className="pos-product-results">
@@ -445,7 +466,7 @@ export function PosRegister({
         </div>
 
         <div>
-          <button type="button" className="secondary-light-button" onClick={holdOrResume}
+          <button type="button" className="secondary-light-button" id="hold-cart" onClick={holdOrResume}
             disabled={customerBusy || pricingBusy || !!selectedCustomer}>
             {cart.length ? "Hold cart" : "Resume held cart"}
           </button>
@@ -594,14 +615,15 @@ export function PosRegister({
                         </small>
                       ) : null}
                       {quoteItem ? (
-                        <small>Member saving Rs {quoteItem.lineDiscount}</small>
+                        <small>Saving Rs {quoteItem.lineDiscount}</small>
                       ) : null}
                     </div>
                     <label>
                       Qty
                       <input
                         name={`quantity_${index}`}
-                        inputMode="decimal"
+                        inputMode={allowsFraction(product.unit)?"decimal":"numeric"}
+                        pattern={allowsFraction(product.unit)?undefined:"[0-9]+"}
                         value={line.quantity}
                         onChange={(event) =>
                           changeQuantity(product.id, event.target.value)
@@ -667,7 +689,7 @@ export function PosRegister({
             </button>
 
             <fieldset className="payment-methods">
-              <legend>Payment method</legend>
+              <legend id="payment-start" tabIndex={-1}>Payment method</legend>
               <label>
                 <input
                   type="radio"
@@ -686,17 +708,31 @@ export function PosRegister({
                   checked={paymentMethod === "QR_NON_CASH"}
                   onChange={() => setPaymentMethod("QR_NON_CASH")}
                 />
-                QR / non-cash
+                QR
               </label>
+              <label><input type="radio" name="paymentMethod" value="CARD" checked={paymentMethod==="CARD"} onChange={()=>setPaymentMethod("CARD")}/> Card</label>
               <label><input type="radio" name="paymentMethod" value="SPLIT"
-                checked={paymentMethod==="SPLIT"} onChange={()=>{setSplitCash("");setPaymentMethod("SPLIT");}}/> Cash + QR</label>
+                checked={paymentMethod==="SPLIT"} onChange={()=>{setSplitCash("0");setCard("");setPaymentMethod("SPLIT");}}/> Split payment</label>
             </fieldset>
             {paymentMethod==="SPLIT" && <div className="form-grid">
               <label>Cash portion (NPR)<input required name="cashPortion" inputMode="decimal"
                 value={splitCash} onChange={e=>setSplitCash(e.target.value)} /></label>
-              <strong>{qrCents>0 ? "Confirm QR received · Rs "+(qrCents/100).toFixed(2) : "Enter valid cash portion"}</strong>
-              <small>Manually confirm QR before finalizing. Refunds use the cash portion first.</small>
+              <label>Card portion (NPR)<input name="cardPortion" inputMode="decimal" value={card} placeholder="0" onChange={e=>setCard(e.target.value)}/></label>
+              <strong>{badSplit?"Enter two or more valid amounts":"QR remainder Rs "+(qrCents/100).toFixed(2)}</strong>
             </div>}
+            {badQty && <p role="alert">Enter whole quantities for packaged products.</p>}
+            {cash>0 && <label>Cash handed over (Rs)
+              <input name="tendered" type="number" step="0.01" min={(cash/100).toFixed(2)} value={received}
+                placeholder="Exact cash" onChange={e=>setReceived(e.target.value)}/>
+              <strong>Change Rs {received?(Math.max(0,cents(received)-cash)/100).toFixed(2):"0.00"}</strong>
+            </label>}
+            {cardPaid>0 && <label>Card transaction reference
+              <input required name="cardRef" minLength={3} maxLength={80} autoComplete="off" placeholder="Terminal reference only"/>
+            </label>}
+            {qrCents>0 && <label>QR transaction reference<input required name="qrRef" minLength={3} maxLength={80} autoComplete="off"/></label>}
+            {(cardPaid>0 || qrCents>0) && <label key={paymentMethod+":"+due+":"+cash+":"+cardPaid}>
+              <input type="checkbox" required/> I verified the payment on the merchant device. Settlement is pending. Never enter card numbers or PINs.
+            </label>}
 
             <div className="pos-phase-note">
               {selectedCustomer
@@ -707,7 +743,7 @@ export function PosRegister({
             <button
               className="primary-button pos-finalize"
               type="submit"
-              disabled={!quoteReady || pricingBusy || (paymentMethod==="SPLIT" && (qrCents<=0 || Number(splitCash)<=0))}
+              disabled={!quoteReady || pricingBusy || badQty || badSplit || due<=0}
             >
               Finalize sale
             </button>

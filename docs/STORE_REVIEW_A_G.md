@@ -8,13 +8,13 @@
 | B · Transaction integrity | Replay preserves loyalty intent on new sales. Closed days block new POS sales, COD collections and returns. COD refunds apply the discount once. | Test power interruption and simultaneous close and sync on real terminals |
 | C · Register | Single-drawer shifts, handovers, owner approval, one active offline terminal, print audit, recovery and monitoring scripts | Windows hardware qualification, live monitoring and managed backup verification |
 | D · Inventory | [Stock control](INVENTORY_OPERATIONS.md), purchase orders, lot trace, counts, credits, ageing and reorder suggestions | Store pilot, valuation review and quarantine disposition policy |
-| E · Checkout | Anonymous cart hold in the current tab, local member pricing and creator commission rehearsal | Durable held carts, unit conversion, promotions, hardware and cashier trials |
+| E · Checkout | [Checkout](CHECKOUT_OPERATIONS.md), hold and resume, receipt lookup, unit checks, offers, cash/card/QR splits, returns and statement review | Approved merchant integration, scale label testing and supervised cashier trial |
 | F · Financial review | Cost snapshots, owner contribution and exception reports, cash effects of supplier payouts | Accountant review, full ledger and tax invoice validation |
 | G · Reliability | Synthetic capacity exercise, browser checkout, offline HTTP replay, local database copy comparison | Managed backup recovery, sustained peak load, real equipment, network failure and supervised live pilot |
 
 ## Operating decisions to review
 
-- Cashiers manually confirm QR receipts. Split refunds consume the remaining cash component first. Confirm this policy with the owner before rollout. Staff must complete and verify any QR refund separately. Supplier settlements record payments made outside the app.
+- Cashiers check electronic receipts on the merchant device. The owner reconciles statements. Refunds use remaining cash, then card, then QR. Confirm this order before rollout. Complete electronic payouts separately. Supplier settlements record payments made outside the app.
 - Start lot tracking at zero stock. Use single or multiple lot allocations per receipt line. Sell earliest eligible expiry first. Tracked products require online checkout. Keep returned goods separate. Outbound adjustments consume quarantine first, so check the affected lots before posting.
 - Treat contribution as an estimate. Review omitted offline or uncosted rows separately. Do not fill missing historical cost from today's product price.
 

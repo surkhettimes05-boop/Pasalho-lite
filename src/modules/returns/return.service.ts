@@ -1,3 +1,4 @@
+import { allowsFraction } from "@/modules/pos/units";
 import {
   CustomerOrderStatus,
   InventoryMovementType,
@@ -53,6 +54,7 @@ const returnInclude = {
 } satisfies Prisma.ReturnRecordInclude;
 
 type SourceLine = {
+  unitSnapshot?: string|null;
   id: string;
   productId: string;
   skuSnapshot: string;
@@ -468,6 +470,8 @@ export async function processReturn(
             const restockQuantity = new Prisma.Decimal(
               commandItem.restockQuantity,
             );
+            if(line.unitSnapshot && !allowsFraction(line.unitSnapshot) && (!quantity.isInteger() || !restockQuantity.isInteger()))
+              throw new BusinessError("WHOLE_UNIT","Return whole units.");
             const priorQuantity =
               prior.quantityByLine.get(line.id) ?? new Prisma.Decimal(0);
             const remainingQuantity = line.quantity.sub(priorQuantity);
@@ -540,7 +544,7 @@ export async function processReturn(
           const nextRefunded = payment.refundedAmount.add(refundTotal);
           const cashRefund = payment.cashPortion !== null
             ? Prisma.Decimal.min(refundTotal, Prisma.Decimal.max(0, payment.cashPortion.sub(payment.refundedAmount)))
-            : payment.method === PaymentMethod.QR_NON_CASH ? new Prisma.Decimal(0) : refundTotal;
+            : (payment.method === PaymentMethod.QR_NON_CASH || payment.method===PaymentMethod.CARD) ? new Prisma.Decimal(0) : refundTotal;
 
           if (nextRefunded.greaterThan(payment.amount)) {
             throw new BusinessError(
@@ -572,6 +576,22 @@ export async function processReturn(
             },
             include: returnInclude,
           });
+
+          if(source.sourceType==="SALE" && !isRecovery){
+            const legs=await tx.paymentAllocation.findMany({where:{paymentId:payment.id}});
+            let remaining=refundTotal;
+            let already=payment.refundedAmount;
+            for(const method of ["CASH","CARD","QR"]){
+              const leg=legs.find(a=>a.method===method);
+              if(!leg) continue;
+              const used=Prisma.Decimal.min(already,leg.amount);
+              already=already.sub(used);
+              const amount=Prisma.Decimal.min(leg.amount.sub(used),remaining);
+              if(amount.gt(0)) await tx.refundAllocation.create({data:{returnId:record.id,allocationId:leg.id,amount}});
+              remaining=remaining.sub(amount);
+            }
+            if(!remaining.isZero()) throw new BusinessError("REFUND_MISMATCH","Original tenders do not cover the refund.");
+          }
 
           if (source.customerId && !isRecovery && refundTotal.greaterThan(0)) {
             await recordCreatorReversal(tx, {

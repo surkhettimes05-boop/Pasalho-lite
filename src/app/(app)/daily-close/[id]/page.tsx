@@ -86,7 +86,8 @@ export default async function DailyCloseDetailPage({
           <div><span>Cash added</span><strong>Rs {close.cashAdded.toFixed(2)}</strong></div>
           <div><span>Cash refunds</span><strong>Rs {close.cashRefunds.toFixed(2)}</strong></div>
           <div><span>Cash expenses / payouts</span><strong>Rs {close.cashExpenses.toFixed(2)}</strong></div>
-          <div><span>QR / non-cash sales</span><strong>Rs {close.qrNonCashSales.toFixed(2)}</strong></div>
+          <div><span>Card sales</span><strong>Rs {close.cardSales.toFixed(2)}</strong></div>
+          <div><span>QR sales</span><strong>Rs {close.qrNonCashSales.toFixed(2)}</strong></div>
           <div><span>Pending COD</span><strong>Rs {close.pendingCodAmount.toFixed(2)}</strong></div>
         </div>
 

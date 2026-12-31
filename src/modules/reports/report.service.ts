@@ -20,11 +20,12 @@ import { getDailyClosePreview } from "@/modules/daily-close/daily-close.service"
 
 const ZERO = new Prisma.Decimal(0);
 
-function tenders(payments: readonly {method:PaymentMethod;amount:Prisma.Decimal;cashPortion:Prisma.Decimal|null}[]) {
+function tenders(payments: readonly {method:PaymentMethod;amount:Prisma.Decimal;cashPortion:Prisma.Decimal|null;cardPortion:Prisma.Decimal}[]) {
   return payments.flatMap(p=>p.cashPortion===null ? [{method:p.method,amount:p.amount}] : [
     {method:PaymentMethod.CASH,amount:p.cashPortion},
-    {method:PaymentMethod.QR_NON_CASH,amount:p.amount.sub(p.cashPortion)},
-  ]);
+    {method:PaymentMethod.CARD,amount:p.cardPortion},
+    {method:PaymentMethod.QR_NON_CASH,amount:p.amount.sub(p.cashPortion).sub(p.cardPortion)},
+  ].filter(t=>t.amount.gt(0)));
 }
 
 function sumDecimals<T>(
@@ -189,7 +190,7 @@ export async function getDashboardReport(
         }),
         prisma.payment.findMany({
           where: { collectedAt: { gte: start, lt: end } },
-          select: { method: true, amount: true, cashPortion:true },
+          select: { method: true, amount: true, cashPortion:true,cardPortion:true },
         }),
       ])
     : Promise.resolve([[], [], [], []] as const);
@@ -321,6 +322,7 @@ export async function getDashboardReport(
     codDeliveredValue,
     cashCollected,
     qrCollected,
+    cardCollected:sumDecimals(paid.filter(p=>p.method==="CARD"),p=>p.amount),
     refunds,
     codPendingAmount,
     expensesToday: cashData
@@ -595,6 +597,7 @@ export async function getReportsData(
   const paymentSplit = [
     PaymentMethod.CASH,
     PaymentMethod.QR_NON_CASH,
+    PaymentMethod.CARD,
     PaymentMethod.COD,
   ].map((method) => ({
     method,

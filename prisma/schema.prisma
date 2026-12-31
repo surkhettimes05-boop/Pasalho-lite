@@ -58,6 +58,7 @@ enum PaymentSourceType {
 }
 
 enum PaymentMethod {
+  CARD
   SPLIT
   CASH
   QR_NON_CASH
@@ -619,6 +620,7 @@ model OfflineResolution {
 }
 
 model SaleItem {
+  unitSnapshot String?
   id                  String   @id @default(uuid())
   saleId              String
   productId           String
@@ -763,6 +765,10 @@ model ReturnItem {
 }
 
 model Payment {
+  cardPortion Decimal @default(0) @db.Decimal(14,2)
+  tendered Decimal? @db.Decimal(14,2)
+  qrRef String? @unique
+  cardRef String? @unique
   cashPortion Decimal? @db.Decimal(14,2)
   id               String            @id @default(uuid())
   sourceType       PaymentSourceType
@@ -808,6 +814,7 @@ model CashMovement {
 }
 
 model DailyClose {
+  cardSales Decimal @default(0) @db.Decimal(14,2)
   id                 String           @id @default(uuid())
   storeLocationId    String
   operatingDate      DateTime         @db.Date
@@ -971,4 +978,50 @@ model StockCount {
   approvedBy String?
   approvedAt DateTime?
   @@index([approvedAt])
+}
+
+model PaymentAllocation {
+  id String @id
+  paymentId String
+  method String
+  amount Decimal @db.Decimal(14,2)
+  reference String?
+  state String
+  createdAt DateTime @default(now())
+  @@unique([paymentId,method])
+  @@unique([method,reference])
+  @@index([state,createdAt])
+}
+model RefundAllocation {
+  returnId String
+  allocationId String
+  amount Decimal @db.Decimal(14,2)
+  @@id([returnId,allocationId])
+  @@index([allocationId])
+}
+model SettlementEvent {
+  id String @id @default(uuid())
+  eventKey String @unique
+  method String
+  reference String
+  amount Decimal @db.Decimal(14,2)
+  state String
+  result String
+  actorId String
+  day DateTime @db.Date
+  createdAt DateTime @default(now())
+  @@index([day,result])
+}
+model Offer {
+  id String @id @default(uuid())
+  name String
+  productId String
+  minQty Decimal @db.Decimal(14,3)
+  companionId String?
+  discount Decimal @db.Decimal(12,2)
+  supplierId String?
+  startsAt DateTime
+  endsAt DateTime
+  active Boolean @default(true)
+  @@index([productId,active])
 }

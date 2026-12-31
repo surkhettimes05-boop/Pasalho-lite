@@ -115,7 +115,12 @@ export async function ownerReview(role:Role, from:string, to:string) {
         UNION ALL SELECT id,total,'CUSTOMER_ORDER' FROM "CustomerOrder" WHERE status='DELIVERED'
       ) x LEFT JOIN "Payment" p ON p."sourceId"=x.id AND p."sourceType"::text=x.kind
         LEFT JOIN refunds f ON f.kind=x.kind AND f.ref=x.id
-        WHERE p.id IS NULL OR p.amount<>x.total OR p."collectedAt" IS NULL
+        LEFT JOIN (SELECT "paymentId",sum(amount) AS total FROM "PaymentAllocation" GROUP BY "paymentId") a
+          ON a."paymentId"=p.id
+        LEFT JOIN (SELECT t."paymentId",sum(r.amount) AS total FROM "RefundAllocation" r
+          JOIN "PaymentAllocation" t ON t.id=r."allocationId" GROUP BY t."paymentId") ra ON ra."paymentId"=p.id
+        WHERE (x.kind='SALE' AND (p.amount<>coalesce(a.total,0) OR p."refundedAmount"<>coalesce(ra.total,0)))
+          OR p.id IS NULL OR p.amount<>x.total OR p."collectedAt" IS NULL
           OR p."refundedAmount"<>coalesce(f.amount,0) OR p."refundedAmount">p.amount
           OR (p.method='SPLIT' AND coalesce(f.cash,0)<>least(p."cashPortion",p."refundedAmount"))) AS payments`;
     const receipts = await tx.$queryRaw<{id:string; receipt:string; expected:boolean|null}[]>`
