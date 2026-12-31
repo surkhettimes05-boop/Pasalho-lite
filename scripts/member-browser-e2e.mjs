@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import {createServer} from "node:http";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -17,6 +18,7 @@ const check = expect.configure({ timeout: 60_000 });
 const adminUrl = new URL(source);
 adminUrl.pathname = "/postgres";
 const admin = new pg.Client({ connectionString: adminUrl.toString() });
+let fixture;
 let database;
 let app;
 let browser;
@@ -48,7 +50,7 @@ try {
   target.pathname = `/${database}`;
   process.env.DATABASE_URL = target.toString();
   process.env.APP_URL = base;
-  run(["node_modules/prisma/build/index.js", "migrate", "deploy"], process.env);
+  run(["node_modules/prisma/build/index.js", "migrate", "deploy","--config","prisma7.config.ts"], process.env);
   run(["--import", "tsx", "prisma/seed.ts"], process.env);
 
   const [{ prisma: db }, { createProduct }, { adjustInventory }, { finalizeSale }, { Role, PaymentMethod }] = await Promise.all([
@@ -72,6 +74,23 @@ try {
   });
   await adjustInventory(owner, { productId: product.id, locationId: store.id, direction: "IN", quantity: "2", reason: "Disposable browser test stock", idempotencyKey: `browser-stock-${suffix}` });
 
+  // Isolated website contract fixture. Never connect this test to a real creator account.
+  process.env.FOUNDER_PASS_SECRET=randomBytes(32).toString("hex");
+  process.env.LITE_CREATOR_TOKEN=randomBytes(32).toString("hex");
+  fixture=createServer(async(req,res)=>{
+    if(req.headers.authorization!=="Bearer "+process.env.LITE_CREATOR_TOKEN || req.url!=="/api/internal/lite-creators")return res.writeHead(401).end();
+    let raw="";
+    for await(const part of req)raw+=part;
+    const body=JSON.parse(raw);
+    if(body.phone!=="+97797"+digits)return res.writeHead(409).end();
+    res.setHeader("Content-Type","application/json");
+    res.end(JSON.stringify(body.op==="register"?{code:creatorCode}:{
+      slug:"hari-test",active:true,visits:1,founders:1,ready:0,legacy:0,sales:"0",pending:"0",paid:"0",due:"0.00",recent:[],transfers:[]
+    }));
+  });
+  await new Promise(resolve=>fixture.listen(0,"127.0.0.1",resolve));
+  process.env.CREATOR_API_ORIGIN="http://127.0.0.1:"+fixture.address().port;
+  process.env.CREATOR_SITE_ORIGIN="https://shop.example.test";
   const appEnvironment = { ...process.env, APP_URL: base };
   delete appEnvironment.MODERN_PRICING_API_URL;
   delete appEnvironment.MODERN_PRICING_SERVICE_TOKEN;
@@ -108,20 +127,25 @@ try {
   await check(page.getByText("Counted Rs 1500.00")).toBeVisible();
   await page.goto("/member-pricing");
   await check(page.getByRole("heading", { name: "Lite membership, prices and creators" })).toBeVisible();
-  await page.locator('input[name="code"]').fill(creatorCode);
+  await page.getByRole("link",{name:/Open creator management/}).click();
   await page.locator('input[name="name"]').fill("Hari Browser Test");
   await page.locator('input[name="phone"]').fill(`97${digits}`);
-  await page.getByRole("button", { name: "Create creator" }).click();
-  await check(page).toHaveURL(/success=creator-created/);
-  await check(page.getByRole("cell", { name: creatorCode })).toBeVisible();
-
+  await page.locator('input[name="email"]').fill("hari@example.test");
+  await page.getByRole("button",{name:"Create & get link"}).click();
+  await check(page).toHaveURL(/saved=creator/);
+  await check(page.getByText("https://shop.example.test/r/hari-test?next=/founding-1000")).toBeVisible();
+  await check(page.getByAltText("Download referral QR for Hari Browser Test")).toHaveAttribute("src",/^data:image\/gif/);
+  const creatorPage=page.url().split("&saved")[0];
   await page.goto("/customers");
   await page.locator('input[name="phone"]').fill(`98${digits}`);
   await page.locator('input[name="name"]').fill("Sita Browser Test");
   await page.getByRole("button", { name: "Create customer" }).click();
   await check(page).toHaveURL(/\/customers\/[0-9a-f-]+\?success=created/);
   const customerId = new URL(page.url()).pathname.split("/").at(-1);
-  await page.locator('input[name="creatorCode"]').fill(creatorCode);
+  await page.locator('select[name="tier"]').selectOption("FOUNDING_1000");
+  const sign=text=>createHmac("sha256",process.env.FOUNDER_PASS_SECRET).update(text);
+  const prefix="F1.1."+Date.now()+"."+creatorCode+".";
+  await page.locator('input[name="founderPass"]').fill(prefix+sign(prefix+sign("mobile:+97798"+digits).digest("hex")).digest("base64url"));
   await page.locator('input[name="verificationNote"]').fill("Confirmed test mobile in person");
   await page.locator('input[name="phoneVerified"]').check();
   await page.getByRole("button", { name: "Enroll verified customer" }).click();
@@ -130,6 +154,7 @@ try {
 
   await page.goto("/member-pricing");
   await page.locator('select[name="sku"]').selectOption(product.sku);
+  await page.locator('select[name="tier"]').selectOption("FOUNDING_1000");
   await page.locator('input[name="memberPrice"]').fill("900");
   await page.getByRole("button", { name: "Save member price" }).click();
   await check(page).toHaveURL(/success=price-saved/);
@@ -144,8 +169,8 @@ try {
   if (sale.sale.total.toFixed(2) !== "900.00") throw new Error("Browser enrollment did not produce NPR 900 member total.");
   const commission = await db.creatorCommissionEntry.findUniqueOrThrow({ where: { idempotencyKey: `creator-earn:SALE:${sale.sale.id}` } });
   if (commission.amount.toFixed(2) !== "9.00") throw new Error("Browser enrollment did not produce NPR 9 creator commission.");
-  await page.reload();
-  await check(page.getByRole("row", { name: new RegExp(creatorCode) })).toContainText("9.00");
+  await page.goto(creatorPage);
+  await check(page.getByText("Rs 9.00",{exact:true})).toBeVisible();
   console.log("BROWSER MEMBER E2E PASS: Chromium owner login, creator, verified member, NPR 900 price, sale and NPR 9 commission.");
   const {createSupplier}=await import("../src/modules/receiving/supplier.service.ts");
   const supplier=await createSupplier(owner,{name:"Stock "+suffix,phone:"",notes:""});
@@ -216,6 +241,7 @@ try {
   await check(page.getByText("Missing close")).toBeVisible();
   console.log("Pilot hold browser rehearsal passed");
 } finally {
+  fixture?.close();
   if (browser) await browser.close();
   if (app) {
     app.kill();
