@@ -1,3 +1,4 @@
+import { contentionDelay, rolledBackForContention } from "@/lib/write-conflict";
 import { allowsFraction } from "./units";
 import { saleableLots } from "@/modules/inventory/lots";
 import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
@@ -509,15 +510,12 @@ export async function finalizeSale(
     signedQuoteToken,
   });
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await finalizeSaleTransaction(actor, parsed, pricingQuote);
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2034" &&
-        attempt < 2
-      ) {
+      if (attempt < 4 && rolledBackForContention(error)) {
+        await contentionDelay(attempt);
         continue;
       }
 

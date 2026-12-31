@@ -210,6 +210,11 @@ try {
   const csv = await page.request.get(await page.getByText("Export accountant CSV").getAttribute("href"));
   if (!csv.ok() || !(await csv.text()).includes("Trial debits")) throw new Error("Finance export failed");
   console.log("Finance browser rehearsal passed");
+  await page.goto("/reports");
+  await page.getByRole("link",{name:"Store pilot"}).click();
+  await check(page.getByRole("heading",{name:/0 of 14 consecutive trading days/})).toBeVisible();
+  await check(page.getByText("Missing close")).toBeVisible();
+  console.log("Pilot hold browser rehearsal passed");
 } finally {
   if (browser) await browser.close();
   if (app) {

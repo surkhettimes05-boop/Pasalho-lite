@@ -1,4 +1,5 @@
 import pg from "pg";
+import {createHash} from "node:crypto";
 
 const { Client } = pg;
 
@@ -9,7 +10,12 @@ if (!sourceUrl || !restoreUrl) {
   throw new Error("SOURCE_DATABASE_URL and RESTORE_DATABASE_URL are required.");
 }
 
-const tables = [
+const dbIdentity=(url:string)=>{
+  const u=new URL(url);
+  return [u.hostname,u.port||"5432",u.pathname].join("|");
+};
+if(dbIdentity(sourceUrl)===dbIdentity(restoreUrl)) throw new Error("Use a separate restored database.");
+const required = [
   "User",
   "CashierShift",
   "Location",
@@ -63,17 +69,37 @@ async function snapshot(connectionString: string) {
   await client.connect();
 
   try {
-    const counts: Record<string, number> = {};
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
+    const catalog=await client.query<{tablename:string}>(`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE "C"`);
+    const tables=catalog.rows.map(row=>row.tablename);
+    if(required.some(name=>!tables.includes(name)))throw new Error("Missing required store tables.");
+    const counts: Record<string, number> = Object.create(null);
+    const digests: Record<string, string> = Object.create(null);
 
     for (const table of tables) {
-      const result = await client.query(
-        `SELECT COUNT(*)::int AS count FROM "${table}"`,
-      );
-      counts[table] = Number(result.rows[0].count);
+      // Sort fixed-size row digests in PostgreSQL. No personal fields leave the server.
+      const name=pg.escapeIdentifier(table);
+      await client.query(`DECLARE rows_check CURSOR FOR SELECT sha256(convert_to(to_jsonb(t)::text,'UTF8')) AS digest
+        FROM public.${name} t ORDER BY 1`);
+      const hash=createHash("sha256");
+      counts[table]=0;
+      while(true){
+        const batch=await client.query<{digest:Buffer}>("FETCH 4096 FROM rows_check");
+        for(const row of batch.rows)hash.update(row.digest);
+        counts[table]+=batch.rows.length;
+        if(batch.rows.length<4096)break;
+      }
+      await client.query("CLOSE rows_check");
+      digests[table]=hash.digest("hex");
     }
 
     const integrity = await client.query(`
       SELECT
+        COALESCE((SELECT SUM(total) FROM "Sale"),0)::text AS gross_pos,
+        COALESCE((SELECT SUM(total) FROM "CustomerOrder" WHERE "deliveredAt" IS NOT NULL),0)::text AS delivered_cod,
+        COALESCE((SELECT SUM("refundAmount") FROM "Return"),0)::text AS refunds,
+        COALESCE((SELECT SUM("actualCash") FROM "DailyClose"),0)::text AS close_actual,
         COALESCE((SELECT SUM(counted) FROM "CashierShift"), 0)::text AS drawer_counted,
         COALESCE((SELECT SUM(expected) FROM "CashierShift"), 0)::text AS drawer_expected,
         (SELECT COUNT(*) FROM "CashierShift" WHERE "approvedAt" IS NULL)::int AS pending_shifts,
@@ -97,7 +123,8 @@ async function snapshot(connectionString: string) {
         COALESCE((SELECT SUM("amount") FROM "CreatorCommissionEntry"), 0)::text AS creator_commission_balance
     `);
 
-    return { counts, integrity: integrity.rows[0] };
+    await client.query("COMMIT");
+    return { counts, digests, integrity: integrity.rows[0] };
   } finally {
     await client.end();
   }
@@ -107,15 +134,14 @@ const source = await snapshot(sourceUrl);
 const restored = await snapshot(restoreUrl);
 
 if (JSON.stringify(source) !== JSON.stringify(restored)) {
-  console.error("Source snapshot:", source);
-  console.error("Restored snapshot:", restored);
+  console.error("Mismatched tables",Object.keys({...source.counts,...restored.counts}).filter(t=>source.digests[t]!==restored.digests[t]));
   throw new Error("Backup restore verification failed.");
 }
 
 console.log(
   JSON.stringify({
     status: "ok",
-    tablesVerified: tables.length,
-    source,
+    tablesVerified: Object.keys(source.counts).length,
+    source:{counts:source.counts,integrity:source.integrity},
   }),
 );

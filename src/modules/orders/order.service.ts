@@ -1,3 +1,4 @@
+import { contentionDelay, rolledBackForContention } from "@/lib/write-conflict";
 import { saleableLots } from "@/modules/inventory/lots";
 import { assertOperatingDayOpen } from "@/modules/cash/cash.service";
 import { getNepalOperatingDateKey, parseOperatingDate } from "@/lib/time";
@@ -128,15 +129,12 @@ function eligibleOrderSpend(order: {
 }
 
 async function retrySerializable<T>(operation: () => Promise<T>) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2034" &&
-        attempt < 2
-      ) {
+      if (attempt < 4 && rolledBackForContention(error)) {
+        await contentionDelay(attempt);
         continue;
       }
       throw error;

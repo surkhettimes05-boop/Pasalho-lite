@@ -1,3 +1,4 @@
+import { contentionDelay, rolledBackForContention } from "@/lib/write-conflict";
 import "server-only";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { CashMovementEffect, CashMovementType, InventoryMovementType, LocationType, PaymentMethod, PaymentSourceType, PaymentStatus, Prisma, Role, SaleStatus, DailyCloseStatus } from "@/generated/prisma/client";
@@ -194,7 +195,7 @@ export async function ingestOfflineSale(actor: SessionUser, input: unknown) {
     Date.now() > expiresAt.getTime() + 72 * 60 * 60_000 ? "SYNC_TOO_LATE" :
     operatingDate !== getNepalOperatingDateKey() ? "CROSS_DAY_RECEIPT" : null;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
         const replay = await tx.offlineSubmission.findUnique({ where: { transactionId: sale.transactionId }, include: { resolution: true } });
@@ -232,7 +233,11 @@ export async function ingestOfflineSale(actor: SessionUser, input: unknown) {
         return { status: "SYNCED", reason: null, transactionId: sale.transactionId, saleId: newSale.id };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2034", "P2002"].includes(error.code) && attempt < 2) continue;
+      if (attempt < 4 && rolledBackForContention(error)) {
+        await contentionDelay(attempt);
+        continue;
+      }
+      if (attempt < 2 && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") continue;
       throw error;
     }
   }
@@ -274,7 +279,7 @@ const resolveSchema = z.object({
 export async function resolveOfflineSubmission(actor: SessionUser, input: unknown) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
   const parsed = resolveSchema.parse(input);
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT "transactionId" FROM "OfflineSubmission" WHERE "transactionId" = ${parsed.transactionId}::uuid FOR UPDATE`;
@@ -319,7 +324,11 @@ export async function resolveOfflineSubmission(actor: SessionUser, input: unknow
         return { transactionId: sale.transactionId, action: parsed.action, saleId };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2034", "P2002"].includes(error.code) && attempt < 2) continue;
+      if (attempt < 4 && rolledBackForContention(error)) {
+        await contentionDelay(attempt);
+        continue;
+      }
+      if (attempt < 2 && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") continue;
       throw error;
     }
   }

@@ -1,5 +1,6 @@
 import "../tests/setup-env";
 import { File } from "node:buffer";
+import { setTimeout as wait } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 import { PaymentMethod, Role } from "../src/generated/prisma/client";
 import type { SessionUser } from "../src/lib/auth/session";
@@ -135,30 +136,59 @@ try {
   assert(sale.sale.items[0]?.skuSnapshot === checkoutProduct.sku, "Stress catalog checkout returned the wrong SKU.");
 
   const samples: number[] = [];
+  const stages: {rate:number; sales:number; elapsedMs:number; p95Ms:number}[]=[];
   if (extended) {
+    // Rate is per lane. Zero minutes is a short CI burst, never a sustained-load pass.
+    const minutes=Number(process.env.STORE_MINUTES??0);
+    const peak=Number(process.env.STORE_PEAK_PER_MIN??6);
+    assert(Number.isInteger(minutes)&&minutes>=0&&minutes<=120&&Number.isInteger(peak)&&peak>=1&&peak<=60,"Invalid duration or lane rate.");
+    const rounds=minutes?minutes*peak*3:20;
     const products = await prisma.product.findMany({where:{sku:{in:["00002","00003","00004"].map(n=>prefix+"-IMP-"+n)}}});
     assert(products.length===3,"Need three counter fixtures.");
     await postPurchaseReceipt(owner,{supplierId:supplier.id,supplierReference:prefix+"-3",notes:"Parallel lanes",
-      idempotencyKey:prefix+"-lanes",items:products.map(p=>({productId:p.id,quantity:"21",unitCost:"10.00"}))});
-    for(let round=0;round<20;round++) {
+      idempotencyKey:prefix+"-lanes",items:products.map(p=>({productId:p.id,quantity:String(rounds+1),unitCost:"10.00"}))});
+    const lanes=await Promise.all(products.map((_,i)=>prisma.user.create({data:{
+      name:"Load cashier "+i, email:prefix+i+"@example.invalid",role:Role.CASHIER_STORE,passwordHash:"disabled"
+    }})));
+    let round=0;
+    for(const rate of minutes?[peak,peak*2]:[0]){
+      const start=performance.now(), offset=samples.length;
+      const count=minutes?minutes*rate:20;
+      for(let i=0;i<count;i++,round++) {
+      if(rate) await wait(Math.max(0,start+i*60000/rate-performance.now()));
+
       await Promise.all(products.map(async(product,lane)=>{
         const started=performance.now();
         const input={idempotencyKey:prefix+"-lane-"+lane+"-"+round,paymentMethod:PaymentMethod.CASH,
           items:[{productId:product.id,quantity:"1"}]};
-        const receipt=await finalizeSale(cashier,input);
+        const scan=performance.now();
+        assert(searchIndex.findExact(product.barcode!)?.sku===product.sku,"Lane scan mismatch");
+        exactSamples.push(performance.now()-scan);
+        const receipt=await finalizeSale(lanes[lane],input);
         samples.push(performance.now()-started);
-        assert((await finalizeSale(cashier,input)).sale.id===receipt.sale.id,"Duplicate payment on retry");
+        assert((await finalizeSale(lanes[lane],input)).sale.id===receipt.sale.id,"Duplicate payment on retry");
       }));
+    }
+      const elapsedMs=Math.ceil(performance.now()-start);
+      const p95Ms=percentile(samples.slice(offset),95);
+      stages.push({rate,sales:samples.length-offset,elapsedMs,p95Ms});
+      assert(p95Ms<=2000,"Stage checkout p95 exceeded two seconds.");
+      if(rate) {
+        assert(elapsedMs<=minutes*60000,"Failed to sustain target rate.");
+        await wait(minutes*60000-elapsedMs);
+      }
     }
     const remaining=await prisma.stockBalance.findMany({where:{productId:{in:products.map(p=>p.id)}}});
     assert(remaining.length===3 && remaining.every(r=>r.onHand.eq(1)), "Parallel stock mismatch.");
-    assert(await prisma.payment.count()===100061,"Parallel payment count mismatch.");
+    assert(await prisma.payment.count()===100001+samples.length,"Parallel payment count mismatch.");
+    assert(await prisma.inventoryMovement.count({where:{type:"POS_SALE",productId:{in:products.map(p=>p.id)}}})===samples.length,"Stock movement count mismatch.");
+    assert(await prisma.paymentAllocation.count()===100001+samples.length,"Tender count mismatch.");
     assert(percentile(samples,95)<2000 && percentile(exactSamples,95)<250,"Target latency exceeded.");
   }
 
   console.log(JSON.stringify({
     history:extended?100000:0,
-    parallelSales:samples.length,
+    stages,parallelSales:samples.length,
     serviceCheckoutP95Ms:samples.length ? percentile(samples,95):null,
     fixture: "synthetic-test-data-only",
     bulkImportProducts: imported.createdCount,

@@ -10,7 +10,7 @@
 | D · Inventory | [Stock control](INVENTORY_OPERATIONS.md), purchase orders, lot trace, counts, credits, ageing and reorder suggestions | Store pilot, valuation review and quarantine disposition policy |
 | E · Checkout | [Checkout](CHECKOUT_OPERATIONS.md), hold and resume, receipt lookup, unit checks, offers, cash/card/QR splits, returns and statement review | Approved merchant integration, scale label testing and supervised cashier trial |
 | F · Financial review | [Finance review](FINANCE_OPERATIONS.md), journal posting, locks, bank matches, account statements, contribution, creator payments and CSV | Signed opening balances, official issuer and tax approval, real trading period reconciliation |
-| G · Reliability | Synthetic capacity exercise, browser checkout, offline HTTP replay, local database copy comparison | Managed backup recovery, sustained peak load, real equipment, network failure and supervised live pilot |
+| G · Reliability | [Release drills and remaining gaps](PILOT_REVIEW.md), simulated week, queue replay, restore comparison and owner pilot log | Managed recovery, sustained store load, device and outage drills, operator training, 14 supervised trading days and first month-end |
 
 ## Operating decisions to review
 

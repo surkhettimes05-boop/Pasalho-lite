@@ -1,3 +1,4 @@
+import { contentionDelay, rolledBackForContention } from "@/lib/write-conflict";
 import "server-only";
 import { z } from "zod";
 import { Prisma, Role } from "@/generated/prisma/client";
@@ -63,7 +64,11 @@ export async function settleReceipt(actor: SessionUser, input: unknown) {
         return entry;
       },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     } catch(error) {
-      if(attempt<2 && error instanceof Prisma.PrismaClientKnownRequestError && ["P2034","P2002"].includes(error.code))continue;
+      if (attempt < 4 && rolledBackForContention(error)) {
+        await contentionDelay(attempt);
+        continue;
+      }
+      if (attempt < 2 && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") continue;
       throw error;
     }
   }

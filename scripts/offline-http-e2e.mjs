@@ -61,8 +61,8 @@ try {
   const store = (await client.query('SELECT "id" FROM "Location" WHERE "code" = $1', ["STORE_MAIN"])).rows[0];
   if (!owner || !store) throw new Error("Seed owner/store not present in local test DB.");
   await client.query('INSERT INTO "Product" ("id", "sku", "name", "category", "unit", "costPrice", "sellingPrice", "active", "createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,true,now(),now())', [productId, sku, "Offline HTTP E2E Item", "Test", "pcs", "40.00", "100.00"]);
-  await client.query('INSERT INTO "StockBalance" ("id", "productId", "locationId", "onHand", "reserved", "updatedAt") VALUES ($1,$2,$3,10,0,now())', [randomUUID(), productId, store.id]);
-  await client.query('INSERT INTO "InventoryMovement" ("id", "productId", "locationId", "type", "quantityDelta", "referenceType", "referenceId", "idempotencyKey", "actorUserId", "createdAt") VALUES ($1,$2,$3,$4,10,$5,$6,$7,$8,now())', [randomUUID(), productId, store.id, "PURCHASE_RECEIPT", "HTTP_E2E_SETUP", productId, `http-e2e-stock:${productId}`, owner.id]);
+  await client.query('INSERT INTO "StockBalance" ("id", "productId", "locationId", "onHand", "reserved", "updatedAt") VALUES ($1,$2,$3,110,0,now())', [randomUUID(), productId, store.id]);
+  await client.query('INSERT INTO "InventoryMovement" ("id", "productId", "locationId", "type", "quantityDelta", "referenceType", "referenceId", "idempotencyKey", "actorUserId", "createdAt") VALUES ($1,$2,$3,$4,110,$5,$6,$7,$8,now())', [randomUUID(), productId, store.id, "PURCHASE_RECEIPT", "HTTP_E2E_SETUP", productId, `http-e2e-stock:${productId}`, owner.id]);
   const token = randomBytes(32).toString("base64url");
   const tokenHash = createHmac("sha256", process.env.AUTH_SECRET).update(token).digest("hex");
   sessionId = randomUUID();
@@ -120,6 +120,29 @@ try {
   if (Number(counts.rows[0].sale) !== 1 || Number(counts.rows[0].payment) !== 1 || Number(counts.rows[0].movement) !== 1) throw new Error("Duplicate or missing business effect.");
   const anonymous = await client.query('SELECT (SELECT count(*) FROM "Sale" WHERE "id"=$1 AND "customerId" IS NULL) AS anonymous, (SELECT count(*) FROM "CreatorAttributionOutbox" WHERE "saleId"=$1) AS rewards', [transactionId]);
   if (Number(anonymous.rows[0].anonymous) !== 1 || Number(anonymous.rows[0].rewards) !== 0) throw new Error("Anonymous offline cash receipt must not earn creator rewards.");
+  // Reopen the actual SQLite outbox after a simulated outage. Lose every tenth acknowledgement.
+  for (let i=0;i<100;i++) desktopLedger.finalize({transactionId:randomUUID(),items:[{productId,quantity:1}],tenderedCents:10000});
+  desktopLedger.close();
+  desktopLedger=new DesktopLedger(ledgerPath);
+  desktopLedger.unlock("isolated test passphrase");
+  const backlog=desktopLedger.pending();
+  if(backlog.length!==100) throw new Error("Offline queue did not survive restart.");
+  const reconnect=performance.now();
+  for(const [i,row] of backlog.entries()){
+    const send=()=>request("/api/offline/sync",token,{method:"POST",body:JSON.stringify({payload:row.payload,signature:row.signature})});
+    const result=await send();
+    if(result.status!=="SYNCED" || result.saleId!==row.id) throw new Error("Backlog failed at "+i+" "+result.status);
+    desktopLedger.acknowledge(row.id,i%10===0?await send():result);
+  }
+  const replayMs=Math.ceil(performance.now()-reconnect);
+  const verified=await client.query(`SELECT count(*) AS n FROM "Sale" s
+    JOIN "Payment" p ON p."sourceType"='SALE' AND p."sourceId"=s.id AND p.amount=100 AND p.method='CASH'
+    JOIN "InventoryMovement" m ON m."referenceId"=s.id AND m.type='POS_SALE' AND m."quantityDelta"=-1
+    WHERE s.id=ANY($1::text[]) AND s.total=100`,[backlog.map(row=>row.id)]);
+  const remaining=await client.query('SELECT "onHand" FROM "StockBalance" WHERE "productId"=$1',[productId]);
+  if(desktopLedger.pending(true).length || Number(verified.rows[0].n)!==100 || Number(remaining.rows[0].onHand)!==9 || replayMs>300000)
+    throw new Error("Offline drain exceeded five minutes or left mismatched effects.");
+  console.log(JSON.stringify({offlinePosted:100,retries:10,replayMs}));
   await request("/api/offline/provision", token, { method: "DELETE", body: JSON.stringify({ terminalId }) });
   async function submitRevokedReceipt() {
     const id = randomUUID();

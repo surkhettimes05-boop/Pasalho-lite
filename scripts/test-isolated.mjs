@@ -36,23 +36,26 @@ try {
   const environment = { ...process.env, DATABASE_URL: target.toString() };
   run(["node_modules/prisma/build/index.js", "migrate", "deploy"], environment);
   run(["--import", "tsx", "prisma/seed.ts"], environment);
+  const week = process.argv.includes("--week");
   if (process.argv.includes("--restore")) {
-    run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
+    run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts", ...(week ? ["--week"] : [])], environment);
     const pgEnvironment = { ...environment, PGPASSWORD: decodeURIComponent(source.password) };
     const connection = [
       "--host", source.hostname,
       "--port", source.port || "5432",
       "--username", decodeURIComponent(source.username),
     ];
+    const backupStart=performance.now();
     runPostgres("pg_dump", [
       ...connection, "--dbname", name, "--format", "custom",
       "--no-owner", "--no-privileges", "--file", dumpPath,
     ], pgEnvironment);
+    const recoveryStart=performance.now();
     await admin.query(`CREATE DATABASE "${restoreName}"`);
     restoreCreated = true;
     runPostgres("pg_restore", [
       ...connection, "--dbname", restoreName,
-      "--no-owner", "--no-privileges", dumpPath,
+      "--exit-on-error", "--no-owner", "--no-privileges", dumpPath,
     ], pgEnvironment);
     const restored = new URL(source);
     restored.pathname = `/${restoreName}`;
@@ -65,8 +68,9 @@ try {
       ...environment,
       DATABASE_URL: restored.toString(),
     });
-  } else if (process.argv.includes("--canonical")) {
-    run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts"], environment);
+    console.log(JSON.stringify({backupMs:Math.ceil(recoveryStart-backupStart),restoreAndVerifyMs:Math.ceil(performance.now()-recoveryStart),writesDuringBackup:0}));
+  } else if (week || process.argv.includes("--canonical")) {
+    run(["--conditions=react-server", "--import", "tsx", "scripts/canonical-e2e.ts", ...(week ? ["--week"] : [])], environment);
   } else if (process.argv.includes("--capacity")) {
     run(["--conditions=react-server", "--import", "tsx", "scripts/catalog-capacity-test.ts"], environment);
   } else {

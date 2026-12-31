@@ -1,4 +1,7 @@
 import "../tests/setup-env";
+import { mock } from "node:test";
+import { book, finance } from "../src/modules/reports/books";
+import { reconcile } from "../src/modules/pos/checkout";
 import { ownerReview } from "../src/modules/reports/owner-review";
 import { rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -56,7 +59,29 @@ if (
   throw new Error("The operating-day rehearsal requires a generated local isolated database.");
 }
 
-const suffix = randomUUID().slice(0, 8);
+const week = process.argv.includes("--week");
+const days = week ? 7 : 1;
+const start = Date.now() - (days-1)*86400000;
+const firstDay = getNepalOperatingDateKey(new Date(start));
+// Keep defaulted timestamps in step with the simulated application date.
+// Only the freshly migrated throwaway database is eligible for the week fixture.
+if (week && (await prisma.sale.count() || await prisma.inventoryMovement.count())) throw new Error("Week requires empty fixtures");
+const timestampTables = ["InventoryMovement","CreatorCommissionEntry","CustomerOrder","Payment","PaymentAllocation"];
+async function fixtureClock(timestamp?:Date) {
+  for (const table of timestampTables) {
+    const value = timestamp ? "TIMESTAMP '"+timestamp.toISOString().slice(0,23)+"'" : "CURRENT_TIMESTAMP";
+    await prisma.$executeRawUnsafe('ALTER TABLE "' + table + '" ALTER COLUMN "createdAt" SET DEFAULT '+value);
+  }
+}
+try {
+for (let index=0; index<days; index++){
+if(week) {
+ const now=start+index*86400000;
+ if(index===0)mock.timers.enable({apis:["Date"],now});
+ else mock.timers.setTime(now);
+ await fixtureClock(new Date(now));
+}
+const suffix = String(index+1)+randomUUID().slice(0, 7);
 const ownerRecord = await prisma.user.findUniqueOrThrow({
   where: { email: process.env.SEED_OWNER_EMAIL!.toLowerCase() },
 });
@@ -168,6 +193,7 @@ eq(storeBalance.onHand.toString(), "17", "store after POS sale");
 const qrSale = await finalizeSale(cashier, {
   idempotencyKey: `e2e-pos-qr-${suffix}`,
   paymentMethod: PaymentMethod.QR_NON_CASH,
+  qrRef: "QR-"+suffix,
   customerId: null,
   items: [{ productId: product.id, quantity: "1" }],
 });
@@ -177,6 +203,9 @@ const qrPayment = await prisma.payment.findFirstOrThrow({
 eq(qrPayment.method, PaymentMethod.QR_NON_CASH, "QR payment method");
 eq(qrPayment.amount.toFixed(2), "250.00", "QR payment amount");
 
+const settlement=await reconcile(owner,getNepalOperatingDateKey(),
+  "event,method,reference,amount,state\nSET-"+suffix+",QR,QR-"+suffix+",250.00,CONFIRMED");
+eq(settlement.exceptions,0,"QR statement");
 const returned = await processReturn(cashier, {
   sourceType: ReturnSourceType.SALE,
   sourceId: posSale.sale.id,
@@ -369,8 +398,8 @@ await rejects(recordCashMovement(cashier, {
 }), { code: "CASH_DAY_CLOSED" });
 const review = await ownerReview(Role.OWNER_ADMIN, dateKey, dateKey);
 for (const [check, count] of Object.entries(review.issues)) eq(count, 0, check);
-eq(review.valuation.weighted.toFixed(2), "1650.00", "weighted store value");
-eq(review.valuation.reference.toFixed(2), "1500.00", "reference value");
+eq(review.valuation.weighted.toFixed(2), (1650*(index+1)).toFixed(2), "weighted store value");
+eq(review.valuation.reference.toFixed(2), (1500*(index+1)).toFixed(2), "reference value");
 eq(review.summary.cost.toFixed(2), "550.00", "net cost of five units");
 const preview = await getDailyClosePreview(dateKey);
 eq(preview.snapshot.cashRefunds.toFixed(2), "250.00", "cash refunds in close");
@@ -385,7 +414,28 @@ assert(inventoryReconciliation.matches, "inventory ledger must reconcile");
 const loyaltyReconciliation = await reconcileLoyaltyAccount(customer.id);
 assert(loyaltyReconciliation.matches, "loyalty ledger must reconcile");
 
-await prisma.$disconnect();
+if(week){
+ const post=()=>book(owner,dateKey,dateKey,{op:"post"});
+ await post();
+ await post();
+ const transfer=await book(owner,dateKey,dateKey,{op:"journal",id:randomUUID(),debit:"Bank",credit:"Merchant",amount:"250",memo:"Synthetic QR deposit "+suffix});
+ await book(owner,dateKey,dateKey,{op:"match",key:transfer,reference:"BANK-"+suffix,amount:"250",side:"IN"});
+ const report=await finance(owner.role,dateKey,dateKey,"Sources");
+ for(const [key,count] of Object.entries(report.checks))eq(count,0,key);
+ assert(!report.more && report.rows.length>0 && report.rows.every(row=>row.posted===row.amount),"Source tie");
+ eq(report.statements["Net sales"].toNumber(),1250,"daily income");
+ eq(report.statements["Gross profit"].toNumber(),700,"daily margin");
+ eq(report.statements["Cash change"].toNumber(),900,"drawer movement");
+ eq(report.statements["Period result before tax"].toNumber(),595,"commission and expenses");
+ if(index===days-1){
+ const full=await finance(owner.role,firstDay,dateKey,"Journal",1,true);
+ eq(full.statements["Balance difference"].toNumber(),0,"trial balance");
+ eq(full.statements["Period result before tax"].toNumber(),4165,"weekly result");
+ eq(full.trial.find(r=>r.code==="Inventory")!.closing.toNumber(),11550,"stock to ledger");
+ eq(await prisma.dailyClose.count({where:{variance:0}}),7,"daily closes");
+ console.log(JSON.stringify({days,firstDay,dateKey,net:full.statements["Net sales"],profit:full.statements["Period result before tax"],entries:full.rows.length,checks:full.checks}));
+ }
+}
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
 const reloaded = new PrismaClient({ adapter });
@@ -416,7 +466,7 @@ try {
 
 console.log(JSON.stringify({
   status: "ok",
-  environment: "disposable local PostgreSQL",
+  dateKey, environment: "disposable local PostgreSQL",
   pricingSource: "Lite local catalog",
   storeOnHand: "15",
   loyaltyPoints: 1,
@@ -426,3 +476,9 @@ console.log(JSON.stringify({
   actualCash: "1900.00",
   variance: "0.00",
 }));
+
+}
+} finally {
+ if(week){ mock.timers.reset(); await fixtureClock(); }
+ await prisma.$disconnect();
+}
