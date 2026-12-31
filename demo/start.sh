@@ -20,4 +20,5 @@ node -e 'const p=new(require("pg").Client)(process.env.DATABASE_URL.replace("/pa
 node node_modules/prisma/build/index.js migrate deploy --config prisma7.config.ts
 node demo/seed.mjs
 unset DEMO_OWNER_HASH DEMO_CASHIER_HASH
+node --conditions=react-server --import tsx demo/check-dashboard.mjs
 node node_modules/next/dist/bin/next start -H 0.0.0.0 -p "${PORT:-3020}"
