@@ -1,3 +1,4 @@
+import { founderPass } from "./helpers/founder";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -79,7 +80,7 @@ beforeAll(async () => {
     })
   ).id;
   const creator = await createCreator(owner, { code: `COD${suffix}`.toUpperCase(), name: "COD creator", phone: `97${digits}` });
-  await enrollLiteMember(owner, { customerId, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+  await enrollLiteMember(owner, { customerId, tier: "FOUNDING_1000", creatorCode: null, founderPass: await founderPass(customerId, creator.code), phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
 
   const supplier = await createSupplier(owner, { name: `COD supplier ${suffix}`, phone: "", notes: "" });
   await postPurchaseReceipt(owner, {

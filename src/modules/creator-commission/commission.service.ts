@@ -1,9 +1,10 @@
+import { anniversary, settlementDate } from "../membership/founder";
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 
 const rate = new Prisma.Decimal("1.00");
-const holdMs = 14 * 24 * 60 * 60 * 1000;
+
 
 function commission(spend: Prisma.Decimal, ratePercent: Prisma.Decimal) {
   return spend.mul(ratePercent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
@@ -19,6 +20,10 @@ export async function recordCreatorEarn(tx: Prisma.TransactionClient, input: {
   if (!input.eligibleSpend.greaterThan(0)) return null;
   const customer = await tx.customer.findUnique({ where: { id: input.customerId }, include: { creator: true } });
   if (!customer?.creator || customer.membershipNumber === null || customer.membershipStatus !== "ACTIVE") return null;
+  if (customer.membershipTier !== "FOUNDING_1000" || !customer.phoneVerifiedAt || !customer.active) return null;
+  const [link] = await tx.$queryRaw<{ joined: Date }[]>`SELECT joined FROM "FounderLink"
+    WHERE customer=${customer.id} AND creator=${customer.creator.id}`;
+  if (!link || input.occurredAt < link.joined || input.occurredAt >= anniversary(link.joined)) return null;
   // Pausing a creator stops new referrals, not commission on previously linked customers.
   return tx.creatorCommissionEntry.create({
     data: {
@@ -30,7 +35,7 @@ export async function recordCreatorEarn(tx: Prisma.TransactionClient, input: {
       eligibleSpend: input.eligibleSpend,
       ratePercent: rate,
       amount: commission(input.eligibleSpend, rate),
-      availableAt: new Date(input.occurredAt.getTime() + holdMs),
+      availableAt: settlementDate(input.occurredAt),
       idempotencyKey: `creator-earn:${input.sourceType}:${input.sourceId}`,
     },
   });

@@ -36,7 +36,7 @@ export default async function MemberPricingPage({ searchParams }: { searchParams
     {query.error && <p className="error-message" role="alert">{priceErrors[query.error] ?? `Operation failed: ${query.error}`}</p>}
     {query.success && <p className="success-message" role="status">Saved: {query.success}</p>}
     <section className="panel"><div className="panel-heading"><h3>Create creator</h3></div>
-      <p className="muted">Use the same creator code as the website account to display Lite commissions on its creator dashboard. Lite enrollment and commission records stay here.</p>
+      <p className="muted">Match the website creator code. Verify the phone and paste the member’s website pass under Customers before the first sale. Linked founders earn the creator 1% of net POS and delivered COD merchandise for 12 months from website registration. After a 14-day hold, earnings become payable on the first of the following month (Nepal time). Record transfers in Finance.</p>
       <form action={createCreatorAction} className="form-grid">
         <label>Creator code<input name="code" required minLength={3} maxLength={30} /></label>
         <label>Name<input name="name" required /></label>

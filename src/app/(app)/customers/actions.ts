@@ -56,7 +56,8 @@ export async function enrollLiteMemberAction(
     await enrollLiteMember(user, {
       customerId,
       tier: value(formData, "tier"),
-      creatorCode: value(formData, "creatorCode").trim() || null,
+      creatorCode: null,
+      founderPass: value(formData, "founderPass"),
       phoneVerified: formData.get("phoneVerified") === "on",
       verificationMethod: value(formData, "verificationMethod"),
       verificationNote: value(formData, "verificationNote"),

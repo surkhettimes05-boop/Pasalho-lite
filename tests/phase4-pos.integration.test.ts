@@ -1,3 +1,4 @@
+import { founderPass } from "./helpers/founder";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -264,10 +265,10 @@ describe("Phase 4 POS", () => {
       notes: "",
     });
     const creator = await createCreator(owner, { code: `HARI${suffix}`.toUpperCase(), name: "Hari", phone: `97${suffix.replace(/\D/g, "").padEnd(8, "7").slice(0, 8)}` });
-    const member = await enrollLiteMember(owner, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    const member = await enrollLiteMember(owner, { customerId: customer.id, tier: "FOUNDING_1000", creatorCode: null, founderPass: await founderPass(customer.id, creator.code), phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
     await expect(enrollLiteMember(cashier, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" })).rejects.toBeInstanceOf(AuthorizationError);
     await expect(prisma.customer.update({ where: { id: customer.id }, data: { creatorId: null } })).rejects.toThrow();
-    await saveMemberPriceRule(owner, { productId, tier: "REGISTERED_MEMBER", channel: "POS", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
+    await saveMemberPriceRule(owner, { productId, tier: "FOUNDING_1000", channel: "POS", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
 
     const result = await finalizeSale(cashier, {
       idempotencyKey: `phase4-member-pricing-${suffix}`,
@@ -282,7 +283,7 @@ describe("Phase 4 POS", () => {
     expect(result.sale.pricingQuoteId).toBeTruthy();
     expect(result.sale.pricingRuleVersion).toBe(1);
     expect(result.sale.currency).toBe("NPR");
-    expect(result.sale.membershipTierSnapshot).toBe("REGISTERED_MEMBER");
+    expect(result.sale.membershipTierSnapshot).toBe("FOUNDING_1000");
     expect(result.sale.membershipStatusSnapshot).toBe("ACTIVE");
     expect(result.sale.membershipNumberSnapshot).toBe(member.membershipNumber);
     expect(result.sale.pricingQuoteSnapshot).toMatchObject({
@@ -312,7 +313,7 @@ describe("Phase 4 POS", () => {
     const warehouse = await prisma.location.findFirstOrThrow({ where: { type: "WAREHOUSE", active: true } });
     await adjustInventory(owner, { productId: exampleProduct.id, locationId: warehouse.id, direction: "IN", quantity: "1", reason: "Member commission acceptance warehouse stock", idempotencyKey: `phase4-member-example-warehouse-${suffix}` });
     await adjustInventory(owner, { productId: exampleProduct.id, locationId: storeId, direction: "IN", quantity: "2", reason: "Member commission acceptance store stock", idempotencyKey: `phase4-member-example-store-${suffix}` });
-    await saveMemberPriceRule(owner, { productId: exampleProduct.id, tier: "REGISTERED_MEMBER", channel: "POS", memberPrice: "900.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
+    await saveMemberPriceRule(owner, { productId: exampleProduct.id, tier: "FOUNDING_1000", channel: "POS", memberPrice: "900.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
     const exampleInput = { idempotencyKey: `phase4-member-example-${suffix}`, paymentMethod: PaymentMethod.CASH, customerId: customer.id, items: [{ productId: exampleProduct.id, quantity: "1" }] };
     const example = await finalizeSale(cashier, exampleInput);
     const replay = await finalizeSale(cashier, exampleInput);
@@ -342,7 +343,7 @@ describe("Phase 4 POS", () => {
     const phone = `99${suffix.replace(/\D/g, "").padEnd(8, "3").slice(0, 8)}`;
     const customer = await createCustomer(cashier, { phone, name: "Self referral customer", notes: "" });
     const creator = await createCreator(owner, { code: `SELF${suffix}`.toUpperCase(), name: "Self referral creator", phone });
-    await expect(enrollLiteMember(owner, { customerId: customer.id, tier: "REGISTERED_MEMBER", creatorCode: creator.code, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" })).rejects.toMatchObject({ code: "SELF_REFERRAL" });
+    await expect(enrollLiteMember(owner, { customerId: customer.id, tier: "FOUNDING_1000", creatorCode: null, founderPass: await founderPass(customer.id, creator.code), phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" })).rejects.toMatchObject({ code: "SELF_REFERRAL" });
     expect((await prisma.customer.findUniqueOrThrow({ where: { id: customer.id } })).membershipNumber).toBeNull();
   });
 
@@ -369,7 +370,7 @@ describe("Phase 4 POS", () => {
       name: "Founding Pricing Member",
       notes: "",
     });
-    const foundingMember = await enrollLiteMember(owner, { customerId: founding.id, tier: "FOUNDING_1000", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
+    const foundingMember = await enrollLiteMember(owner, { customerId: founding.id, founderPass: await founderPass(founding.id), tier: "FOUNDING_1000", creatorCode: null, phoneVerified: true, verificationMethod: "IN_PERSON", verificationNote: "Confirmed test phone" });
     await saveMemberPriceRule(owner, { productId, tier: "FOUNDING_1000", channel: "POS", memberPrice: "95.00", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), active: true });
     expect(await getPosMembershipSnapshot(cashier, founding.id)).toMatchObject({
       membershipNumber: foundingMember.membershipNumber,

@@ -1,3 +1,4 @@
+import { readFounderPass } from "./founder";
 import "server-only";
 import { Prisma, Role } from "@/generated/prisma/client";
 import { assertRole } from "@/lib/auth/authorization";
@@ -25,7 +26,7 @@ export async function createCreator(actor: SessionUser, raw: unknown) {
 
 export async function enrollLiteMember(actor: SessionUser, raw: unknown) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
-  const input = z.object({ customerId: z.string().uuid(), tier: tierSchema, creatorCode: codeSchema.nullable(), phoneVerified: z.literal(true), verificationMethod: z.enum(["IN_PERSON", "CALLBACK"]), verificationNote: z.string().trim().min(3).max(500) }).strict().parse(raw);
+  const input = z.object({ customerId: z.string().uuid(), tier: tierSchema, founderPass: z.string().trim().max(180).optional(), creatorCode: codeSchema.nullable(), phoneVerified: z.literal(true), verificationMethod: z.enum(["IN_PERSON", "CALLBACK"]), verificationNote: z.string().trim().min(3).max(500) }).strict().parse(raw);
   return prisma.$transaction(async (tx) => {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer?.active) throw new BusinessError("CUSTOMER_NOT_AVAILABLE", "Customer is unavailable.");
@@ -35,13 +36,23 @@ export async function enrollLiteMember(actor: SessionUser, raw: unknown) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(271828)::text AS locked`;
       if (await tx.customer.count({ where: { membershipTier: "FOUNDING_1000" } }) >= 1000) throw new BusinessError("FOUNDING_TIER_FULL", "Founding 1,000 enrollment is full.");
     }
-    const creator = input.creatorCode ? await tx.creator.findUnique({ where: { code: input.creatorCode } }) : null;
-    if (input.creatorCode && (!creator || creator.status !== "ACTIVE")) throw new BusinessError("CREATOR_NOT_AVAILABLE", "Creator code is unavailable.");
-    if (creator?.phone === customer.phoneNormalized) throw new BusinessError("SELF_REFERRAL", "A creator cannot enroll their own phone as a referred member.");
+    if (input.creatorCode || (input.tier !== "FOUNDING_1000" && input.founderPass)) {
+      throw new BusinessError("FOUNDER_PASS_ONLY", "Use a signed founding pass instead of a manual code.");
+    }
+    const proof = input.tier === "FOUNDING_1000"
+      ? readFounderPass(input.founderPass ?? "", customer.phoneNormalized) : null;
+    const creator = proof?.code ? await tx.creator.findUnique({ where: { code: proof.code } }) : null;
+    if (proof?.code && (!creator || creator.status !== "ACTIVE")) throw new BusinessError("CREATOR_NOT_AVAILABLE", "Creator code is unavailable.");
+    if (creator?.phone === customer.phoneNormalized) throw new BusinessError("SELF_REFERRAL", "A creator cannot refer themselves.");
+    if (proof) {
+      const inserted = await tx.$executeRaw`INSERT INTO "FounderLink" (slot,customer,creator,joined)
+        VALUES (${proof.slot}::int,${customer.id},${creator?.id ?? null},${proof.joined}) ON CONFLICT DO NOTHING`;
+      if (!inserted) throw new BusinessError("FOUNDER_ALREADY_LINKED", "Founder already linked.");
+    }
     const sequence = await tx.$queryRaw<Array<{ number: bigint }>>`SELECT nextval('"LiteMembershipNumberSeq"') AS number`;
     const member = await tx.customer.update({
       where: { id: customer.id },
-      data: { membershipNumber: Number(sequence[0].number), membershipTier: input.tier, membershipStatus: "ACTIVE", membershipEnrolledAt: new Date(), phoneVerifiedAt: new Date(), phoneVerificationMethod: input.verificationMethod, phoneVerificationNote: input.verificationNote, phoneVerifiedByUserId: actor.id, creatorId: creator?.id ?? null },
+      data: { membershipNumber: Number(sequence[0].number), membershipTier: input.tier, membershipStatus: "ACTIVE", membershipEnrolledAt: proof?.joined ?? new Date(), phoneVerifiedAt: new Date(), phoneVerificationMethod: input.verificationMethod, phoneVerificationNote: input.verificationNote, phoneVerifiedByUserId: actor.id, creatorId: creator?.id ?? null },
     });
     await tx.auditLog.create({ data: { actorUserId: actor.id, action: "MEMBER_ENROLLED", entityType: "Customer", entityId: customer.id, afterData: { membershipNumber: member.membershipNumber, tier: input.tier, creatorId: creator?.id ?? null, phoneVerificationMethod: input.verificationMethod, phoneVerificationNote: input.verificationNote } } });
     return member;
