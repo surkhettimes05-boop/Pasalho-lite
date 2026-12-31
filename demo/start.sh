@@ -25,4 +25,5 @@ export FOUNDER_PASS_SECRET=$(node -e 'console.log(require("crypto").randomBytes(
 export NODE_PATH="$PWD/demo/runtime/node_modules"
 node --conditions=react-server --import tsx demo/web/run.cjs initialize
 unset DEMO_OWNER_HASH DEMO_CASHIER_HASH DEMO_LOGIN_CHECK
+node --conditions=react-server --import tsx demo/check-dashboard.mjs
 node node_modules/next/dist/bin/next start -H 0.0.0.0 -p "${PORT:-3020}"

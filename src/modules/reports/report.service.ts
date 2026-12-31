@@ -8,7 +8,6 @@ import {
   PaymentStatus,
   Prisma,
   Role,
-  TransferStatus,
 } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -16,7 +15,7 @@ import {
   nepalOperatingDayBounds,
   parseOperatingDate,
 } from "@/lib/time";
-import { getDailyClosePreview } from "@/modules/daily-close/daily-close.service";
+import { readDailyClosePreview } from "@/modules/daily-close/daily-close.service";
 
 const ZERO = new Prisma.Decimal(0);
 
@@ -161,189 +160,105 @@ async function currentInventory() {
   };
 }
 
+type StockRow = Awaited<ReturnType<typeof currentInventory>>["rows"][number];
+
+// Only return the first 20 exceptions, but value every active product, including
+// missing balances. Keep the usable-lot and unit-cost rules aligned with currentInventory.
+async function dashboardStock(tx: Prisma.TransactionClient) {
+  const today = parseOperatingDate(getNepalOperatingDateKey());
+  type Totals = { value: Prisma.Decimal; uncosted: number; shortages: number };
+  const rows = await tx.$queryRaw<(Totals & (StockRow | { productId: null }))[]>`
+    WITH lots AS (
+      SELECT "productId","locationId",sum(remaining) usable FROM "StockLot"
+      WHERE NOT quarantined AND remaining>0 AND "expiresOn">${today}::date
+      GROUP BY "productId","locationId"
+    ), stock AS MATERIALIZED (
+      SELECT p.id "productId",p.sku,p.name "productName",p.category,p.unit,
+        l.id "locationId",l.code "locationCode",l.name "locationName",l.type::text "locationType",
+        coalesce(b."onHand",0) "onHand",coalesce(b.reserved,0) reserved,
+        greatest(0,least(coalesce(b."onHand",0),
+          CASE WHEN p."trackLots" THEN coalesce(lots.usable,0) ELSE coalesce(b."onHand",0) END)
+          - coalesce(b.reserved,0)) available,
+        p."storeMinStock" minimum,b."averageUnitCost" "costPrice",
+        round(b."averageUnitCost"*b."onHand",2) "stockValue"
+      FROM "Product" p CROSS JOIN "Location" l
+      LEFT JOIN "StockBalance" b ON b."productId"=p.id AND b."locationId"=l.id
+      LEFT JOIN lots ON lots."productId"=p.id AND lots."locationId"=l.id
+      WHERE p.active AND l.active AND l.type='STORE'
+    ), totals AS (
+      SELECT coalesce(sum("stockValue"),0) AS value,
+        (count(*) FILTER (WHERE "onHand">0 AND "stockValue" IS NULL))::int uncosted,
+        (count(*) FILTER (WHERE available<=minimum))::int shortages FROM stock
+    )
+    SELECT totals.*, shortages_list.* FROM totals LEFT JOIN (
+      SELECT *,true "lowStock" FROM stock WHERE available<=minimum
+      ORDER BY "productName","locationName","productId","locationId" LIMIT 20
+    ) shortages_list ON true
+    ORDER BY "productName","locationName","productId","locationId"`;
+  return {
+    warehouseStockValue: ZERO,
+    storeStockValue: rows[0].value,
+    uncostedStoreRows: rows[0].uncosted,
+    lowStockCount: rows[0].shortages,
+    lowStock: rows.flatMap(({value, uncosted, shortages, ...row}) =>
+      row.productId === null ? [] : [row]),
+  };
+}
+
 export async function getDashboardReport(
   role: Role,
   operatingDateKey = getNepalOperatingDateKey(),
 ) {
   const visibility = roleVisibility(role);
-  const { start, end, operatingDate } =
-    nepalOperatingDayBounds(operatingDateKey);
+  const { start, end } = nepalOperatingDayBounds(operatingDateKey);
+  const period = { gte: start, lt: end };
 
-  const inventoryPromise = currentInventory();
-
-  const salesPromise = visibility.sales
-    ? Promise.all([
-        prisma.sale.findMany({
-          where: { finalizedAt: { gte: start, lt: end } },
-          select: { id: true, total: true },
-        }),
-        prisma.customerOrder.findMany({
-          where: {
-            deliveredAt: { gte: start, lt: end },
-            status: CustomerOrderStatus.DELIVERED,
-          },
-          select: { id: true, total: true },
-        }),
-        prisma.returnRecord.findMany({
-          where: { completedAt: { gte: start, lt: end } },
-          select: { refundAmount: true },
-        }),
-        prisma.payment.findMany({
-          where: { collectedAt: { gte: start, lt: end } },
-          select: { method: true, amount: true, cashPortion:true,cardPortion:true },
-        }),
-      ])
-    : Promise.resolve([[], [], [], []] as const);
-
-  const openCodWhere: Prisma.CustomerOrderWhereInput = {
-    status: {
-      in: [
-        CustomerOrderStatus.NEW,
-        CustomerOrderStatus.CONFIRMED,
-        CustomerOrderStatus.PACKED,
-        CustomerOrderStatus.DISPATCHED,
-      ],
-    },
-  };
-
-  const codPromise = visibility.cod
-    ? Promise.all([
-        prisma.customerOrder.findMany({
-          where: openCodWhere,
-          orderBy: { createdAt: "asc" },
-          take: 20,
-          include: {
-            customer: {
-              select: { name: true, phoneDisplay: true },
-            },
-          },
-        }),
-        prisma.customerOrder.count({ where: openCodWhere }),
-        prisma.customerOrder.aggregate({
-          where: openCodWhere,
-          _sum: { total: true },
-        }),
-      ])
-    : Promise.resolve([[], 0, { _sum: { total: null } }] as const);
-
-  const openTransferWhere: Prisma.TransferWhereInput = {
-    status: {
-      in: [
-        TransferStatus.DRAFT,
-        TransferStatus.READY,
-        TransferStatus.DISPATCHED,
-      ],
-    },
-  };
-
-  const transfersPromise = visibility.transfers
-    ? Promise.all([
-        prisma.transfer.findMany({
-          where: openTransferWhere,
-          orderBy: { createdAt: "asc" },
-          take: 20,
-          include: {
-            fromLocation: true,
-            toLocation: true,
-            items: true,
-          },
-        }),
-        prisma.transfer.count({ where: openTransferWhere }),
-      ])
-    : Promise.resolve([[], 0] as const);
-
-  const cashPromise = visibility.cash
-    ? Promise.all([
-        getDailyClosePreview(operatingDateKey),
-        prisma.cashMovement.findMany({
-          where: {
-            operatingDate,
-            effect: CashMovementEffect.OUT,
-            type: {
-              in: [
-                CashMovementType.EXPENSE,
-                CashMovementType.CASH_PAYOUT,
-                CashMovementType.OTHER_APPROVED,
-              ],
-            },
-          },
-          select: { amount: true },
-        }),
-        prisma.dailyClose.findFirst({
-          orderBy: [{ operatingDate: "desc" }, { closedAt: "desc" }],
-        }),
-      ])
-    : Promise.resolve(null);
-
-  const [inventory, salesData, codDashboard, transferDashboard, cashData] =
-    await Promise.all([
-      inventoryPromise,
-      salesPromise,
-      codPromise,
-      transfersPromise,
-      cashPromise,
-    ]);
-
-  const [posSales, deliveredCod, returns, payments] = salesData;
-  const [openCodOrders, openCodCount, openCodAggregate] = codDashboard;
-  const [openTransfers, openTransferCount] = transferDashboard;
-  const posSalesValue = sumDecimals(posSales, (row) => row.total);
-  const codDeliveredValue = sumDecimals(deliveredCod, (row) => row.total);
-  const refunds = sumDecimals(returns, (row) => row.refundAmount);
-  const grossSales = posSalesValue.add(codDeliveredValue);
-  const netSales = grossSales.sub(refunds);
-
-  const paid = tenders(payments);
-  const cashCollected = sumDecimals(
-    paid.filter(
-      (payment) =>
-        payment.method === PaymentMethod.CASH ||
-        payment.method === PaymentMethod.COD,
-    ),
-    (payment) => payment.amount,
-  );
-  const qrCollected = sumDecimals(
-    paid.filter(
-      (payment) => payment.method === PaymentMethod.QR_NON_CASH,
-    ),
-    (payment) => payment.amount,
-  );
-
-  const codPendingAmount =
-    openCodAggregate._sum.total ?? new Prisma.Decimal(0);
-
-  return {
-    operatingDateKey,
-    visibility,
-    grossSales,
-    netSales,
-    posSalesValue,
-    posSalesCount: posSales.length,
-    codDeliveredValue,
-    cashCollected,
-    qrCollected,
-    cardCollected:sumDecimals(paid.filter(p=>p.method==="CARD"),p=>p.amount),
-    refunds,
-    codPendingAmount,
-    expensesToday: cashData
-      ? sumDecimals(cashData[1], (row) => row.amount)
-      : ZERO,
-    expectedCash: cashData
-      ? cashData[0].snapshot.expectedCash
-      : ZERO,
-    activeDailyClose: cashData?.[0].activeClose ?? null,
-    latestDailyClose: cashData?.[2] ?? null,
-    warehouseStockValue: inventory.warehouseValue,
-    storeStockValue: inventory.storeValue,
-    uncostedStoreRows: inventory.rows.filter((row) => row.locationType === LocationType.STORE &&
-      row.onHand.gt(0) && row.stockValue === null).length,
-    lowStock: inventory.lowStock.slice(0, 20),
-    lowStockCount: inventory.lowStock.length,
-    openTransfers,
-    openTransferCount,
-    openCodOrders,
-    openCodCount,
-  };
+  // One snapshot and one checked-out connection, even on a cold pool.
+  // Never start parallel reads or a nested preview transaction here.
+  return prisma.$transaction(async (tx) => {
+    const stock = await dashboardStock(tx);
+    const pos = visibility.sales ? await tx.sale.aggregate({
+      where: { finalizedAt: period }, _sum: { total: true }, _count: true,
+    }) : null;
+    const cod = visibility.sales ? await tx.customerOrder.aggregate({
+      where: { deliveredAt: period, status: CustomerOrderStatus.DELIVERED },
+      _sum: { total: true },
+    }) : null;
+    const returns = visibility.sales ? await tx.returnRecord.aggregate({
+      where: { completedAt: period }, _sum: { refundAmount: true },
+    }) : null;
+    const open = { status: { in: [
+      CustomerOrderStatus.NEW, CustomerOrderStatus.CONFIRMED,
+      CustomerOrderStatus.PACKED, CustomerOrderStatus.DISPATCHED,
+    ] } };
+    const pending = visibility.cod ? await tx.customerOrder.aggregate({
+      where: open, _sum: { total: true }, _count: true,
+    }) : null;
+    const openCodOrders = visibility.cod ? await tx.customerOrder.findMany({
+      where: open, orderBy: { createdAt: "asc" }, take: 20,
+      include: { customer: { select: { name: true, phoneDisplay: true } } },
+    }) : [];
+    const preview = visibility.cash ? await readDailyClosePreview(tx, operatingDateKey) : null;
+    const latestDailyClose = visibility.cash ? await tx.dailyClose.findFirst({
+      orderBy: [{ operatingDate: "desc" }, { closedAt: "desc" }],
+    }) : null;
+    const cash = preview?.snapshot;
+    const posSalesValue = pos?._sum.total ?? ZERO;
+    const codDeliveredValue = cod?._sum.total ?? ZERO;
+    const refunds = returns?._sum.refundAmount ?? ZERO;
+    const grossSales = posSalesValue.add(codDeliveredValue);
+    return {
+      operatingDateKey, visibility, ...stock, grossSales, refunds,
+      netSales: grossSales.sub(refunds), posSalesValue, posSalesCount: pos?._count ?? 0,
+      codDeliveredValue, openCodOrders, openCodCount: pending?._count ?? 0,
+      codPendingAmount: pending?._sum.total ?? ZERO,
+      cashCollected: cash ? cash.cashPosSales.add(cash.codCashCollected) : ZERO,
+      qrCollected: cash?.qrNonCashSales ?? ZERO, cardCollected: cash?.cardSales ?? ZERO,
+      expensesToday: cash?.cashExpenses ?? ZERO, expectedCash: cash?.expectedCash ?? ZERO,
+      activeDailyClose: preview?.activeClose ?? null, latestDailyClose,
+      openTransfers: [], openTransferCount: 0,
+    };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5000, timeout: 10000 });
 }
 
 export async function getReportsData(
