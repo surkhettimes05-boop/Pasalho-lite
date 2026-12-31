@@ -33,6 +33,13 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
       </nav>
       <div className="sidebar-user"><strong>{user.name}</strong><span>{user.role === Role.WAREHOUSE_STAFF ? "STOCK RECEIVER" : user.role.replaceAll("_", " ")}</span><form action={logoutAction}><button className="secondary-button" type="submit">Sign out</button></form></div>
     </aside>
-    <main className="main-content">{children}</main>
+    <main className="main-content">
+      {process.env.PASALHO_DEMO === "sandbox-only" && (
+        <div className="sandbox-notice"><strong>Practice store · Surkhet</strong>
+          <span>Sample data resets on restart. Use fictional details only.</span>
+        </div>
+      )}
+      {children}
+    </main>
   </div>;
 }

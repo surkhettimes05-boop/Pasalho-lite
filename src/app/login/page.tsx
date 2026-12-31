@@ -26,7 +26,9 @@ export default async function LoginPage({
           <p className="eyebrow">Pasalho Lite</p>
           <h1>Sign in</h1>
           <p className="muted">
-            Use your assigned staff account. Access is controlled by role.
+            {process.env.PASALHO_DEMO === "sandbox-only"
+              ? "Private practice store. Use the demo credentials. Never enter real customer or payment details."
+              : "Use your assigned staff account. Access is controlled by role."}
           </p>
         </div>
 

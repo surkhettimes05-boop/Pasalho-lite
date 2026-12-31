@@ -1884,3 +1884,29 @@ button:disabled,
   .receipt-paper tr { break-inside: avoid; }
   .receipt-paper .no-print { display: none !important; }
 }
+
+.sandbox-notice {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 16px;
+  color: #573609;
+  background: #fff4cf;
+  border-left: 4px solid #c68118;
+  padding: 12px 16px;
+  font-size: 14px;
+}
+@media screen and (max-width: 860px) {
+  .practice-store .sidebar { padding: 8px 12px; gap: 6px; height: auto; width: 100%; }
+  .practice-store .sidebar-brand { display: none; }
+  .practice-store .sidebar nav { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 5px; }
+  .practice-store .sidebar .nav-item { flex: none; min-height: 42px; white-space: nowrap; }
+  .practice-store .sidebar-user { padding: 5px 0 0; display: flex; flex-wrap: wrap; font-size: 12px; }
+  .practice-store .sidebar-user form { margin-left: auto; }
+  .practice-store .main-content { padding: 12px; max-width: 100%; }
+  .practice-store .page-header { flex-wrap: wrap; gap: 8px; }
+  .practice-store .page-header > *, .practice-store .panel, .practice-store .page-stack > * { min-width: 0; max-width: 100%; }
+  .practice-store input, .practice-store select { font-size: 16px; }
+}
+@media print {
+  body.practice-store .receipt-paper::after { display: block; content: "PRACTICE ONLY · NO PAYMENT DUE"; font-weight: bold; }
+}
