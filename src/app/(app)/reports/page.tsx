@@ -53,6 +53,7 @@ export default async function ReportsPage({
         <div>
           <p className="eyebrow">Management</p>
           <h2>Reports</h2>
+          {owner && <Link href="/finance">Finance and accounting</Link>}
           <p className="muted">
             Read-only operational reports. Maximum V1 range: 31 days.
           </p>

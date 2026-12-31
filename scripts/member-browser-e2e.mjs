@@ -201,6 +201,15 @@ try {
   await page.getByRole("button",{name:/Import statement/}).click();
   await check(page.getByText(/New confirmations Rs 70.00/)).toBeVisible();
   console.log("Checkout browser rehearsal passed");
+  await page.goto("/finance");
+  await check(page.getByRole("heading",{name:"Finance and accounting"})).toBeVisible();
+  await page.getByRole("button",{name:/Post eligible events/}).click();
+  await check(page.getByText(/Request processed/)).toBeVisible();
+  await page.getByRole("link",{name:"Sources",exact:true}).click();
+  await check(page.getByRole("heading",{name:/Sources · page 1/})).toBeVisible();
+  const csv = await page.request.get(await page.getByText("Export accountant CSV").getAttribute("href"));
+  if (!csv.ok() || !(await csv.text()).includes("Trial debits")) throw new Error("Finance export failed");
+  console.log("Finance browser rehearsal passed");
 } finally {
   if (browser) await browser.close();
   if (app) {

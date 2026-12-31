@@ -1025,3 +1025,38 @@ model Offer {
   active Boolean @default(true)
   @@index([productId,active])
 }
+
+model BookAccount {
+  code String @id
+  kind String
+}
+model BookEntry {
+  key String @id
+  day DateTime @db.Date
+  debit String
+  credit String
+  amount Decimal @db.Decimal(22,2)
+  memo String
+  actor String
+  origin String? @unique
+  creator String?
+  posted DateTime @default(now())
+  @@index([day,key])
+}
+model BookClose {
+  until DateTime @id @db.Date
+  actor String
+  posted DateTime @default(now())
+}
+model BankMatch {
+  reference String @id
+  entry String @unique
+  actor String
+  posted DateTime @default(now())
+}
+model InvoiceLink {
+  source String @id
+  external String @unique
+  actor String
+  posted DateTime @default(now())
+}

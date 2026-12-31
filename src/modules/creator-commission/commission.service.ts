@@ -89,5 +89,9 @@ export async function getCreatorCommissionSummary(creatorId: string) {
     const original = entry.eventType === "EARN" ? entry : earnedBySource.get(entry.originSourceId ?? "");
     return original && original.availableAt > now ? sum.add(entry.amount) : sum;
   }, zero);
-  return { creator, total, pending, available: total.sub(pending), entries };
+  const [payments] = await prisma.$queryRaw<{settled:Prisma.Decimal}[]>`
+    SELECT settled FROM finance_creator WHERE id=${creatorId}`;
+  const settled = payments?.settled ?? zero;
+  const balance = total.sub(settled);
+  return { creator, total: balance, pending, settled, available: balance.sub(pending), entries };
 }
