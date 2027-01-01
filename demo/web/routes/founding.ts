@@ -1,4 +1,4 @@
-import { founderMobile, founderPass } from "../services/founderPass.js";
+import { founderMobile, founderPass, keyMarker } from "../services/founderPass.js";
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { getPool } from "../database/connection.js";
@@ -70,15 +70,20 @@ export async function foundingRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       reply.header("cache-control", "private, no-store");
       const result = await getPool().query(
-        `SELECT founder_number, display_name, ward, acquisition_source, joined_at, mobile_digest, referral_code
-           FROM founding_members
-          WHERE campaign_key = $1 AND customer_id = $2`,
+        `SELECT f.founder_number, f.display_name, f.ward, f.acquisition_source, f.joined_at, f.mobile_digest, f.referral_code, s.registration_key_marker
+           FROM founding_members f JOIN founding_campaign_state s USING (campaign_key)
+          WHERE f.campaign_key = $1 AND f.customer_id = $2`,
         [CAMPAIGN_KEY, customerId(request)],
       );
       if (!result.rowCount) {
         return reply.status(404).send({ error: "Not a Founding Customer" });
       }
-      return { member: dto(result.rows[0]) };
+      const row = result.rows[0];
+      const key = process.env.FOUNDER_PASS_SECRET;
+      if (row.mobile_digest && (!key || key.length < 32 || row.registration_key_marker !== keyMarker(key))) {
+        return reply.status(503).send({ error: "Membership verification temporarily unavailable" });
+      }
+      return { member: dto(row) };
     },
   );
 
@@ -108,32 +113,32 @@ export async function foundingRoutes(fastify: FastifyInstance) {
       try {
         await client.query("BEGIN");
 
-        const existing = await client.query(
-          `SELECT founder_number, display_name, ward, acquisition_source, joined_at, mobile_digest, referral_code
-             FROM founding_members
-            WHERE campaign_key = $1 AND customer_id = $2`,
-          [CAMPAIGN_KEY, authenticatedCustomerId],
-        );
-        if (existing.rowCount) {
-          await client.query("COMMIT");
-          return { member: dto(existing.rows[0]), existing: true };
-        }
-
         const state = await client.query(
-          `SELECT capacity, allocated_count, active
+          `SELECT capacity, allocated_count, active, registration_key_marker
              FROM founding_campaign_state
             WHERE campaign_key = $1
             FOR UPDATE`,
           [CAMPAIGN_KEY],
         );
-        if (!state.rowCount || !state.rows[0].active) {
+        if (!state.rowCount) {
           await client.query("ROLLBACK");
           return reply
             .status(409)
             .send({ error: "Founding campaign is closed" });
         }
 
-        // Recheck after acquiring the campaign lock, including concurrent retries.
+        const marker = keyMarker(key);
+        if (state.rows[0].registration_key_marker !== marker) {
+          const previous = await client.query(
+            "SELECT 1 FROM founding_members WHERE campaign_key=$1 AND mobile_digest IS NOT NULL LIMIT 1",
+            [CAMPAIGN_KEY],
+          );
+          if (state.rows[0].registration_key_marker || previous.rowCount) {
+            await client.query("ROLLBACK");
+            return reply.status(503).send({ error: "Membership verification temporarily unavailable" });
+          }
+        }
+        // Under the campaign lock, repeat requests always retrieve the same slot.
         const retry = await client.query(
           `SELECT * FROM founding_members WHERE campaign_key=$1 AND customer_id=$2`,
           [CAMPAIGN_KEY, authenticatedCustomerId],
@@ -141,6 +146,10 @@ export async function foundingRoutes(fastify: FastifyInstance) {
         if (retry.rowCount) {
           await client.query("COMMIT");
           return { member: dto(retry.rows[0]), existing: true };
+        }
+        if (!state.rows[0].active) {
+          await client.query("ROLLBACK");
+          return reply.status(409).send({ error: "Founding campaign is closed" });
         }
         const identity = await client.query(
           `SELECT c.id, r.id AS creator, upper(r.creator_code) AS code,
@@ -203,9 +212,9 @@ export async function foundingRoutes(fastify: FastifyInstance) {
         }
         await client.query(
           `UPDATE founding_campaign_state
-              SET allocated_count = $2, updated_at = NOW()
+              SET allocated_count = $2, registration_key_marker = $3, updated_at = NOW()
             WHERE campaign_key = $1`,
-          [CAMPAIGN_KEY, founderNumber],
+          [CAMPAIGN_KEY, founderNumber, marker],
         );
         await client.query("COMMIT");
         return reply.status(201).send({

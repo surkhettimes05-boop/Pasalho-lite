@@ -23,3 +23,9 @@ export function founderPass(row: Record<string, unknown>) {
       .digest("base64url")
   );
 }
+
+// Pin the mobile-deduplication key without storing the secret or customer data.
+// A new key must never silently produce a second membership for the same phone.
+export function keyMarker(key: string) {
+  return createHmac("sha256", key).update("pasalho:founding-1000:registration-key:v1").digest("hex");
+}
