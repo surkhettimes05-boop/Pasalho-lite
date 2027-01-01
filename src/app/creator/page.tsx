@@ -19,6 +19,7 @@ export default async function Page({
       <Link href="/creators">← Creator management</Link>
       <p>Practice store · Owner preview · Fictional accounts only</p>
       <h1>Welcome, {name}</h1>
+      <Link href={"/practice/referral/"+slug}>Owner test · Simulate signup and sale</Link>
       <Statement
         report={report}
         link={link}

@@ -1,72 +1,63 @@
-import { randomInt } from "node:crypto";
-import { redirect } from "next/navigation";
-import Link from "next/link";
-import { owner, practiceRequest } from "@/app/creator/demo";
-import { prisma } from "@/lib/db";
-import { createCustomer } from "@/modules/customers/customer.service";
-import { enrollLiteMember } from "@/modules/membership/membership.service";
-import { finalizeSale } from "@/modules/pos/pos.service";
+import { randomUUID } from "node:crypto";
+import { cookies } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { Submit } from "@/app/practice/submit";
-async function simulate(slug: string, key: string) {
-  "use server";
-  const actor = await owner();
-  const { phone, pass } = await practiceRequest(slug, "join", key);
-  const customer =
-    (await prisma.customer.findUnique({
-      where: { phoneNormalized: "+977" + phone },
-    })) ??
-    (await createCustomer(actor, {
-      name: "Demo " + key.slice(-4),
-      phone,
-      notes: "Simulated founder",
-    }));
-  if (!customer.membershipNumber)
-    await enrollLiteMember(actor, {
-      customerId: customer.id,
-      tier: "FOUNDING_1000",
-      creatorCode: null,
-      founderPass: pass,
-      phoneVerified: true,
-      verificationMethod: "IN_PERSON",
-      verificationNote: "Synthetic demo only",
-    });
-  const product = await prisma.product.findUniqueOrThrow({
-    where: { sku: "D0001" },
-  });
-  await finalizeSale(actor, {
-    customerId: customer.id,
-    idempotencyKey: "practice-referral-" + key,
-    paymentMethod: "CASH",
-    items: [{ productId: product.id, quantity: "1" }],
-  });
-  redirect("/creator?slug=" + slug);
+
+export const dynamic = "force-dynamic";
+export const metadata = { robots: { index: false, follow: false } };
+
+async function preview(slug: string, key: string, submit: boolean) {
+  if (process.env.APP_ENV !== "staging" || process.env.PASALHO_DEMO !== "sandbox-only" ||
+      !process.env.LITE_CREATOR_TOKEN || !/^[a-z0-9][a-z0-9-]{1,47}$/.test(slug)) notFound();
+  const result = await fetch("http://127.0.0.1:3877/practice", {
+    method: "POST", cache: "no-store", redirect: "error",
+    headers: { authorization: "Bearer " + process.env.LITE_CREATOR_TOKEN, "content-type": "application/json" },
+    body: JSON.stringify({ slug, key, op: submit ? "publicJoin" : "publicView" }),
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => null);
+  if (result?.status === 404) notFound();
+  if (!result?.ok) return null;
+  return await result.json() as {name: string; number?: number};
 }
-export default async function Page({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
+
+const cookie = "practice_founder";
+async function join(slug: string, nonce: string) {
+  "use server";
+  const jar = await cookies();
+  const key = jar.get(cookie)?.value || nonce;
+  const result = await preview(slug, key, true);
+  if (result?.number) jar.set(cookie, key, {
+    httpOnly: true, sameSite: "lax", secure: process.env.APP_URL?.startsWith("https:"),
+    path: "/r", maxAge: 3600,
+  });
+  redirect("/r/" + slug + "?next=/founding-1000" + (result?.number ? "" : "&retry=1"));
+}
+
+export default async function Page({params, searchParams}: {
+  params: Promise<{slug:string}>; searchParams: Promise<{retry?:string}>;
 }) {
-  const { slug } = await params;
-  const { name } = await practiceRequest(slug, "view");
-  const key = String(randomInt(10000000, 100000000));
+  const {slug} = await params;
+  const result = await preview(slug, (await cookies()).get(cookie)?.value || "", false);
+  const retry = (await searchParams).retry;
   return (
-    <main
-      className="panel"
-      style={{ maxWidth: 480, margin: "10vh auto", padding: 24 }}
-    >
-      <small>PRIVATE PRACTICE STORE</small>
-      <h1>Join through {name}</h1>
-      <p>
-        Simulate a new founding member and a Rs 150 rice purchase. This adds one
-        visit, one signup and Rs 1.50 commission to the practice account.
-      </p>
-      <p>No real signup, payment or permanent membership is created.</p>
-      <form action={simulate.bind(null, slug, key)}>
-        <Submit label="Try signup and sale" />
-      </form>
-      <p>
-        <Link href={"/creator?slug=" + slug}>View creator dashboard</Link>
-      </p>
-    </main>
+    <main className="login-page"><section className="login-card">
+      <p className="eyebrow">PASALHO · Birendranagar · Practice</p>
+      <h1>Founding 1,000</h1>
+      {!result ? <p role="alert">The practice store is starting. Please refresh in a moment.</p> :
+       result.number ? <>
+         <h2>Practice member #{result.number}</h2>
+         <p>Referred by {result.name}. Your original referral stays linked to this practice membership.</p>
+         <p>No purchase was made. Signup earns no commission.</p>
+       </> : <>
+         <h2>Join through {result.name}</h2>
+         <p>Try joining with a fictional customer. Google sign-in and phone verification are simulated.</p>
+         <p>{result.name} can earn 1% on eligible purchases for 12 months.</p>
+         {retry && <p role="alert">Practice signup is temporarily unavailable. Try again later.</p>}
+         <form action={join.bind(null,slug,randomUUID())} className="login-form">
+           <Submit label="Try free signup" />
+         </form>
+       </>}
+      <small>Demo only · No real membership, payment or personal details. Data resets on restart.</small>
+    </section></main>
   );
 }

@@ -21,13 +21,19 @@ async function start() {
   await server.register(require("./routes/liteCreators.ts").liteCreatorRoutes, {
     prefix: "/api",
   });
+  // Single-process sandbox only. Never expose a pass, phone or statement to a visitor.
+  const previews = new Map();
+  let windowStart = Date.now(), attempts = 0;
   server.post("/practice", async (req, reply) => {
     if (
       req.headers.authorization !==
       "Bearer " + process.env.LITE_CREATOR_TOKEN
     )
       return reply.code(401).send({});
-    const { op, slug, key } = req.body;
+    const { op, slug } = req.body;
+    let { key } = req.body;
+    const visitor = op === "publicJoin";
+    const nonce = key;
     const c = (
       await db.query(
         "SELECT * FROM creators WHERE referral_slug=$1 AND status='ACTIVE'",
@@ -35,12 +41,22 @@ async function start() {
       )
     ).rows[0];
     if (!c) return reply.code(404).send({});
+    if (op === "publicView" || visitor) {
+      const prior = previews.get(nonce);
+      if (prior) return prior;
+      if (!visitor) return { name: c.display_name };
+      if (!/^[a-f0-9-]{36}$/.test(nonce)) return reply.code(400).send({});
+      if (Date.now() - windowStart > 60000) { attempts = 0; windowStart = Date.now(); }
+      if (++attempts > 10 || previews.size >= 100) return reply.code(429).send({});
+      key = String(require("node:crypto").randomInt(10000000, 100000000));
+    }
     if (op === "view")
       return {
         name: c.display_name,
         report: await creatorStatement(c.id, c.creator_code, c.contact_phone),
       };
-    if (op !== "join" || !/^\d{8}$/.test(key)) return reply.code(400).send({});
+    if ((!visitor && op !== "join") || !/^\d{8}$/.test(key)) return reply.code(400).send({});
+    const execute = async () => {
     const visit = await fixture.inject({
       method: "GET",
       url: "/api/public/creators/" + slug + "/visit?next=/founding-1000",
@@ -80,7 +96,14 @@ async function start() {
           "+977" + phone,
         ).code === c.creator_code,
     );
+    if (visitor) return { name: c.display_name, number: signup.json().member.founder_number };
     return { phone, pass };
+    };
+    if (!visitor) return execute();
+    // No awaits between checking the nonce above and publishing its in-flight operation.
+    const work = execute().catch(error => { previews.delete(nonce); throw error; });
+    previews.set(nonce, work);
+    return work;
   });
   await server.listen({ host: "127.0.0.1", port: 3877 });
   console.log("Practice website ready on loopback");
