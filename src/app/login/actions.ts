@@ -1,7 +1,6 @@
-"use server";
+import "server-only";
 
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { z } from "zod";
 import { authenticateCredentials } from "@/lib/auth/service";
 import {
@@ -43,7 +42,7 @@ export async function loginAction(formData: FormData) {
       status: "failure",
       errorCategory: "RATE_LIMITED",
     });
-    redirect("/login?error=rate_limited");
+    return "/login?error=rate_limited";
   }
 
   if (!parsed.success) {
@@ -54,7 +53,7 @@ export async function loginAction(formData: FormData) {
       status: "failure",
       errorCategory: "INVALID_INPUT",
     });
-    redirect("/login?error=invalid");
+    return "/login?error=invalid";
   }
 
   const user = await authenticateCredentials(
@@ -70,7 +69,7 @@ export async function loginAction(formData: FormData) {
       status: "failure",
       errorCategory: "INVALID_CREDENTIALS",
     });
-    redirect("/login?error=invalid");
+    return "/login?error=invalid";
   }
 
   clearLoginFailures(rateKey);
@@ -93,5 +92,5 @@ export async function loginAction(formData: FormData) {
     status: "success",
   });
 
-  redirect("/practice");
+  return "/practice";
 }

@@ -18,6 +18,11 @@ function pending(request,response){
  ${expired?"":'<progress aria-label="Starting store"></progress>'}<p>${expired?"Try opening the store again in a minute.":"The demo is starting and checking its sample data. This page refreshes automatically."}</p><p>${seconds} seconds elapsed</p><a href="/login">Check sign-in</a></main></html>`:JSON.stringify({status:"starting"}));
 }
 const server=http.createServer((req,res)=>{
+ if(!ready && req.method==="POST" && req.url==="/login/session"){
+   req.resume();
+   res.writeHead(303,{Location:"/login?error=restart","Cache-Control":"no-store"});
+   return res.end();
+ }
  if(!ready)return pending(req,res);
  const out=http.request({hostname:"127.0.0.1",port:upstream,path:req.url,method:req.method,headers:req.headers},incoming=>{
  res.writeHead(incoming.statusCode,incoming.headers);
@@ -35,8 +40,8 @@ const server=http.createServer((req,res)=>{
 server.listen(port,"0.0.0.0",()=>console.log("Practice startup page listening"));
 async function probe(url,expected){
  const response=await fetch(url,{signal:AbortSignal.timeout(6000),redirect:"manual"});
- await response.arrayBuffer();
- return response.status===expected;
+ const body=await response.text();
+ return response.status===expected && (!url.endsWith("/login") || body.includes('action="/login/session"'));
 }
 while(!ready){
  await delay(1500);

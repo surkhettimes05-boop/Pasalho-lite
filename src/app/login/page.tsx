@@ -1,5 +1,4 @@
 import { redirect } from "next/navigation";
-import { loginAction } from "@/app/login/actions";
 import { getCurrentUser } from "@/lib/auth/current-user";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +42,10 @@ export default async function LoginPage({
           </p>
         ) : null}
 
-        <form action={loginAction} className="login-form">
+        {params.error === "restart" && (
+          <p role="alert" className="error-message">The demo restarted or sign-in was interrupted. Please enter the demo password again.</p>
+        )}
+        <form action="/login/session" method="post" className="login-form">
           <label>
             Email
             <input
