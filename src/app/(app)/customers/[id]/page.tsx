@@ -79,8 +79,8 @@ export default async function CustomerDetailPage({
                   <option value="FOUNDING_1000">Founding 1,000</option>
                 </select>
               </label>
-              <label>Creator code (optional)
-                <input name="creatorCode" autoComplete="off" placeholder="Creator code" />
+              <label>Website pass (required for Founding 1,000 only)
+                <input name="founderPass" autoComplete="off" placeholder="Paste signed F1 pass" maxLength={180} autoCapitalize="none" />
               </label>
               <label>Phone verification method
                 <select name="verificationMethod" required><option value="IN_PERSON">In person</option><option value="CALLBACK">Call back</option></select>
