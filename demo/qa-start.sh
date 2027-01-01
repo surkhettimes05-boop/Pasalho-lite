@@ -26,4 +26,22 @@ export FOUNDER_PASS_SECRET=$(node -e 'console.log(require("crypto").randomBytes(
 export NODE_PATH="$PWD/demo/runtime/node_modules"
 node --conditions=react-server --import tsx demo/web/qa-run.cjs initialize
 node --conditions=react-server --import tsx demo/web/qa-run.cjs direct
+"$bin/pg_ctl" -D "$data/db" -l "$data/log" -m fast -w restart
+node <<'JS'
+const assert=require('node:assert/strict');
+const p=new(require('pg').Client)(process.env.DATABASE_URL);
+(async()=>{
+ await p.connect();
+ const members=(await p.query('select founder_number, referral_code from founding_members order by founder_number')).rows;
+ assert.equal(members.length,2);
+ assert.equal(members[0].referral_code,'PAS-HARI');
+ assert.equal(members[1].referral_code,null);
+ assert.equal(new Set(members.map(m=>m.founder_number)).size,2);
+ const ledger=await p.query('select amount from "CreatorCommissionEntry"');
+ assert.equal(ledger.rows.length,1);
+ assert.equal(Number(ledger.rows[0].amount),2.90);
+ console.log('PASS PostgreSQL restart: two members, one referral, one commission of 2.90');
+ await p.end();
+})().catch(e=>{console.error(e.name,e.code);process.exit(1)});
+JS
 node --conditions=react-server --import tsx demo/web/qa-server.cjs
