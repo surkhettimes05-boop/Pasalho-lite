@@ -9,6 +9,10 @@ Pair the review/creator-management branches of Lite and modern-trade-website. Th
 3. Configure Lite CREATOR_API_ORIGIN with the website backend HTTPS origin, excluding /api. Set CREATOR_SITE_ORIGIN to the matching public shop HTTPS origin. Keep staging and production separate. Rotate the service token on both sides together. Do not change the founder pass secret.
 4. Restart both services. Log in as owner and open Creator management. Confirm the generated link opens the intended shop and test it with a new verified shopper. Use synthetic data in staging.
 
+## Pre-opening customer links
+
+Set APP_URL to the staff site and CREATOR_SITE_ORIGIN to the public customer website. The QR code and copied link use that same customer origin. Lite refuses to generate customer links to itself or the founder sandbox. On the website set NEXT_PUBLIC_FOUNDING_SIGNUP_ENABLED=true at build time and PASALHO_PREOPEN_FOUNDERS=true on the server. Keep checkout and creator portal access off until separately approved. Verify /r/hari?next=/founding-1000 with an active test creator, a fresh Google account and a test database. Confirm the signup reports a linked referral. Check the phone in store before linking the pass. A signup alone must not generate commission.
+
 ## Owner workflow
 
 - Check the creator's Google email and mobile directly before registering. The website uses that Google identity for creator portal access. Open **Create or connect a creator**, enter the exact name, mobile and email, then select **Create & get link**. Share the public URL or QR only.

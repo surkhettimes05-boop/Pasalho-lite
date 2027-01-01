@@ -12,7 +12,7 @@ import { getNepalOperatingDateKey } from "@/lib/time";
 const code = z.string().regex(/^[A-Z0-9_-]{3,30}$/);
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
 const summary = z.object({
-  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/i),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/),
   active: z.boolean(),
   visits: z.number(),
   founders: z.number(),
@@ -39,10 +39,18 @@ function origin(value: string | undefined) {
     throw Error("HTTPS required");
   return url.origin;
 }
+function customerSite() {
+  const site = origin(process.env.CREATOR_SITE_ORIGIN);
+  if (site === new URL(process.env.APP_URL || "http://localhost:3000").origin ||
+      new URL(site).hostname === "pasalho-founder-practice.onrender.com") {
+    throw Error("Configure the public customer website separately from Lite and the practice store");
+  }
+  return site;
+}
 export function configured() {
   try {
     origin(process.env.CREATOR_API_ORIGIN);
-    origin(process.env.CREATOR_SITE_ORIGIN);
+    customerSite();
     return (process.env.LITE_CREATOR_TOKEN?.length ?? 0) >= 32;
   } catch {
     return false;
@@ -116,7 +124,7 @@ export async function websiteView(
   if (!data.active || creator.status !== "ACTIVE")
     return { ...data, link: null, src: null };
   const link =
-    origin(process.env.CREATOR_SITE_ORIGIN) +
+    customerSite() +
     "/r/" +
     data.slug +
     "?next=/founding-1000";
