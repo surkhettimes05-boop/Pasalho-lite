@@ -6,6 +6,8 @@ export AUTH_SECRET=$(node -e 'console.log(require("crypto").randomBytes(48).toSt
 audit_packages() {
   npm audit --json | node -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8")); if(!a.vulnerabilities)process.exit(2); for(const [n,v] of Object.entries(a.vulnerabilities))console.log("QA audit",n,v.severity,v.range,JSON.stringify(v.fixAvailable));console.log("QA audit total",a.metadata.vulnerabilities.total)'
 }
+npm pkg set 'overrides.mysql2=^3.24.7'
+npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit
 audit_packages || npm audit fix --package-lock-only --ignore-scripts --legacy-peer-deps || true
 audit_packages
 npm ci --include=dev --legacy-peer-deps
