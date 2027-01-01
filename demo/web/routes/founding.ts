@@ -42,7 +42,8 @@ export async function publicFoundingRoutes(fastify: FastifyInstance) {
       "public, max-age=15, stale-while-revalidate=30",
     );
     const result = await getPool().query(
-      `SELECT capacity, allocated_count, active
+      `SELECT capacity, allocated_count, active,
+              (SELECT count(*) FROM founder_public_slots(campaign_key, capacity)) AS available
          FROM founding_campaign_state
         WHERE campaign_key = $1`,
       [CAMPAIGN_KEY],
@@ -54,10 +55,7 @@ export async function publicFoundingRoutes(fastify: FastifyInstance) {
     return {
       capacity: Number(row.capacity),
       joined: Number(row.allocated_count),
-      remaining: Math.max(
-        0,
-        Number(row.capacity) - Number(row.allocated_count),
-      ),
+      remaining: Number(row.available),
       active: Boolean(row.active),
     };
   });
@@ -176,15 +174,19 @@ export async function foundingRoutes(fastify: FastifyInstance) {
             .send({ error: "Check verified account and referral eligibility" });
         }
         const capacity = Number(state.rows[0].capacity);
-        const allocated = Number(state.rows[0].allocated_count);
-        if (allocated >= Math.min(capacity, 1000)) {
+        // The campaign row is locked. Skip holds and previously issued numbers.
+        const slots = await client.query(
+          "SELECT min(slot) AS next_slot FROM founder_public_slots($1, $2)",
+          [CAMPAIGN_KEY, capacity],
+        );
+        if (slots.rows[0].next_slot == null) {
           await client.query("ROLLBACK");
           return reply
             .status(409)
-            .send({ error: "All Founding Customer spots are filled" });
+            .send({ error: "No public founding numbers remain" });
         }
 
-        const founderNumber = allocated + 1;
+        const founderNumber = Number(slots.rows[0].next_slot);
         const created = await client.query(
           `INSERT INTO founding_members (
              campaign_key, customer_id, founder_number, display_name, ward, acquisition_source, mobile_digest, referral_creator, referral_code, joined_at
@@ -212,9 +214,9 @@ export async function foundingRoutes(fastify: FastifyInstance) {
         }
         await client.query(
           `UPDATE founding_campaign_state
-              SET allocated_count = $2, registration_key_marker = $3, updated_at = NOW()
+              SET allocated_count = allocated_count + 1, registration_key_marker = $2, updated_at = NOW()
             WHERE campaign_key = $1`,
-          [CAMPAIGN_KEY, founderNumber, marker],
+          [CAMPAIGN_KEY, marker],
         );
         await client.query("COMMIT");
         return reply.status(201).send({

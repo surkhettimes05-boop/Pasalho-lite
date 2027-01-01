@@ -21,8 +21,17 @@ async function signup(mode){
  const phone={direct:'9800000202',linked:'9800000201',initialize:'9800000203'}[mode];
  assert(phone);
  await fastify.register(require('@fastify/cookie'));
- for(const fn of [require('./routes/founding.ts').foundingRoutes, require('./routes/creatorAttribution.ts').creatorAttributionRoutes])
+ for(const fn of [require("./routes/founding.ts").publicFoundingRoutes,require('./routes/founding.ts').foundingRoutes, require('./routes/creatorAttribution.ts').creatorAttributionRoutes])
    await fastify.register(fn,{prefix:'/api'});
+ if(mode==='initialize'){
+   const {rows}=await q("select slot from founder_public_slots('FOUNDING_1000',1000) order by slot");
+   const expected=Array.from({length:926},(_,i)=>75+i).filter(n=>n!==555&&n!==777);
+   assert.deepEqual(rows.map(r=>r.slot),expected);
+   const status=(await fastify.inject({method:'GET',url:'/api/founders/status'})).json();
+   assert.equal(status.joined,0);
+   assert.equal(status.remaining,924);
+   console.log('PASS 924 public numbers from 0075 through 1000, skipping 0555 and 0777');
+ }
  let token;
  if(linked){
    const visit=await fastify.inject({method:'GET',url:'/api/public/creators/hari/visit?next=/founding-1000'});
@@ -32,7 +41,12 @@ async function signup(mode){
  const {customerId}=await findOrCreateFirebaseGoogleCustomer({emailVerified:true,email:mode+'@pasalho.test',subject:mode==="linked"?process.env.TEST_SUBJECT:mode},token);
  const response=await fastify.inject({method:'POST',url:'/api/founders/join',cookies:{fixture:customerId},headers:{'x-csrf-token':'test'},payload:{mobile:phone,display_name:mode,ward:'3'}});
  assert([200,201].includes(response.statusCode));
- const {pass}=response.json().member;
+ const {pass,founder_number}=response.json().member;
+ const sequence={initialize:1,direct:2,linked:3}[mode];
+ assert.equal(founder_number,74+sequence);
+ const status=(await fastify.inject({method:'GET',url:'/api/founders/status'})).json();
+ assert.equal(status.joined,sequence);
+ assert.equal(status.remaining,924-sequence);
  const retry=await fastify.inject({method:'POST',url:'/api/founders/join',cookies:{fixture:customerId},headers:{'x-csrf-token':'test'},payload:{mobile:phone,display_name:mode,ward:'3'}});
  assert.equal(retry.json().member?.pass,pass);
  assert.equal((await q('select count(*) from founding_members where customer_id=$1',[customerId])).rows[0].count,'1');
