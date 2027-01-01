@@ -8,6 +8,9 @@ import {
   recordCreatorReversal,
 } from "@/modules/creator-commission/commission.service";
 import { anniversary } from "@/modules/membership/founder";
+import { finalizeSale } from "@/modules/pos/pos.service";
+import { createProduct } from "@/modules/products/product.service";
+import { adjustInventory } from "@/modules/inventory/inventory.service";
 import { founderPass } from "./helpers/founder";
 
 it("checks signed identity, registration bounds, refunds after expiry and manual links", async () => {
@@ -76,4 +79,38 @@ it("checks signed identity, registration bounds, refunds after expiry and manual
     });
     expect(refund?.amount.toFixed(2)).toBe("-5.01");
   });
+});
+
+it("credits only the referred founder on repeated cashier checkouts", async () => {
+  const owner = await prisma.user.findUniqueOrThrow({where:{email:process.env.SEED_OWNER_EMAIL!}});
+  const cashier = { ...owner, role: Role.CASHIER_STORE };
+  const key = randomUUID().slice(0, 8);
+  const creator = await prisma.creator.create({data:{code:"AUTO"+key.toUpperCase(),name:"Checkout test"}});
+  const store = await prisma.location.findUniqueOrThrow({where:{code:"STORE_MAIN"}});
+  const product = await createProduct(owner, {
+    sku:"REF-"+key, barcode:"67"+randomInt(1000000000,9999999999),
+    name:"Test rice", category:"Test", unit:"pcs", costPrice:"200.00",
+    sellingPrice:"290.00", mrp:"300.00", warehouseMinStock:"0",storeMinStock:"0",active:true,
+  });
+  await adjustInventory(owner,{productId:product.id,locationId:store.id,direction:"IN",
+    quantity:"4",reason:"Test founder signup and checkout",idempotencyKey:"stock-ref-"+key});
+  for (const code of [creator.code, ""]) {
+    const customer = await prisma.customer.create({data:{
+      phoneNormalized:"+97798"+randomInt(10000000,99999999),phoneDisplay:"test",
+    }});
+    await enrollLiteMember(owner,{customerId:customer.id,tier:"FOUNDING_1000",creatorCode:null,
+      founderPass:await founderPass(customer.id,code),phoneVerified:true,
+      verificationMethod:"IN_PERSON",verificationNote:"Verified test customer"});
+    const ledger = () => prisma.creatorCommissionEntry.findMany({where:{customerId:customer.id}});
+    expect(await ledger()).toHaveLength(0);
+    for(let n=1;n<=2;n++){
+      const input={customerId:customer.id,idempotencyKey:"founder-"+customer.id+"-"+n,
+        paymentMethod:"CASH" as const,items:[{productId:product.id,quantity:"1"}]};
+      const {sale}=await finalizeSale(cashier,input);
+      expect((await finalizeSale(cashier,input)).sale.id).toBe(sale.id);
+      const entries=await ledger();
+      expect(entries).toHaveLength(code ? n : 0);
+      if(code) expect(entries.every(row=>row.creatorId===creator.id && row.amount.toFixed(2)==="2.90")).toBe(true);
+    }
+  }
 });
