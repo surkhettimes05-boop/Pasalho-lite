@@ -33,3 +33,7 @@ pnpm-debug.log*
 .vscode/
 .idea/
 
+
+/.open-next/
+/.wrangler/
+.dev.vars*
