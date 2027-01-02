@@ -375,7 +375,23 @@ model TransferItem {
   @@index([productId])
 }
 
+model FounderNumberHold {
+  slot Int @id
+  approvedCustomerId String? @unique
+  customer Customer? @relation(fields:[approvedCustomerId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+}
+
+model FounderCardKey {
+  customerId String @id
+  customer Customer @relation(fields:[customerId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+  tokenHash String @unique
+  issuedAt DateTime @default(now()) @db.Timestamptz(6)
+}
+
 model Customer {
+  foundingSlot Int? @unique
+  founderHold FounderNumberHold?
+  founderCard FounderCardKey?
   id               String               @id @default(uuid())
   phoneNormalized  String               @unique
   membershipIdentityId String?           @unique

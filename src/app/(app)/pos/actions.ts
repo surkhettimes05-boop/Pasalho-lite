@@ -1,5 +1,6 @@
 "use server";
 
+import { scanCard } from "@/modules/membership/cards";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ZodError } from "zod";
@@ -68,7 +69,11 @@ export async function lookupCustomerForPosAction(phone: string) {
   assertRole(user.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
 
   try {
-    const customer = await findCustomerByPhone(phone);
+    const value = phone.trim();
+    const byCard = value.startsWith("PH1_");
+    if(!byCard && !/^[+0-9 ()-]+$/.test(value))return {ok:false as const,code:"INVALID_PHONE_OR_CARD"};
+    const customer = byCard ? await scanCard(user,value) : await findCustomerByPhone(value);
+    if(byCard && !customer)return {ok:false as const,code:"CARD_INVALID_OR_REVOKED"};
 
     if (!customer || !customer.active) {
       return {
@@ -78,6 +83,8 @@ export async function lookupCustomerForPosAction(phone: string) {
     }
 
     const membership = await getPosMembershipSnapshot(user, customer.id);
+    if(byCard && (membership.membershipStatus!=="ACTIVE" || membership.membershipTier!=="FOUNDING_1000"))
+      return {ok:false as const,code:"CARD_INACTIVE"};
     return {
       ok: true as const,
       customer: customerPayload(customer, membership),
