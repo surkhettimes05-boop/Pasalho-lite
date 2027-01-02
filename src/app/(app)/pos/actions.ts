@@ -69,7 +69,21 @@ export async function lookupCustomerForPosAction(phone: string) {
   assertRole(user.role, [Role.OWNER_ADMIN, Role.CASHIER_STORE]);
 
   try {
-    const customer = await findCustomerByPhone(phone);
+    const qr = phone.trim().startsWith("PQA_");
+    let target = phone;
+    let linkedId: string | undefined;
+    if(qr) {
+      if(process.env.PASALHO_DEMO !== "sandbox-only" || process.env.APP_ENV !== "staging"){
+        return {ok:false as const,code:"QA_ONLY"};
+      }
+      const {createRequire}=await import("node:module");
+      const loadCard=createRequire(process.cwd()+"/demo/web/qa-server.cjs");
+      const linked=await loadCard("./cards.cjs").resolve(phone.trim());
+      target=linked.phone;
+      linkedId=linked.id;
+    }
+    const customer = await findCustomerByPhone(target);
+    if(qr && customer?.id!==linkedId) return {ok:false as const,code:"CARD_INVALID"};
 
     if (!customer || !customer.active) {
       return {
@@ -79,6 +93,7 @@ export async function lookupCustomerForPosAction(phone: string) {
     }
 
     const membership = await getPosMembershipSnapshot(user, customer.id);
+    if(qr && (membership.membershipTier!=="FOUNDING_1000" || membership.membershipStatus!=="ACTIVE"))return {ok:false as const,code:"CARD_INACTIVE"};
     return {
       ok: true as const,
       customer: customerPayload(customer, membership),

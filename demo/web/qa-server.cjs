@@ -11,7 +11,8 @@ const app=require('fastify')({logger:false,bodyLimit:8192});
 app.addHook('onRequest',async(req,res)=>{
  res.headers({'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY','Referrer-Policy':'strict-origin','X-Content-Type-Options':'nosniff'});
 });
-app.get('/health',async()=>({ready:true,google:enabled,linkedCommission:'2.90',directCommission:'0.00',replay:'passed'}));
+require('./cards-web.cjs')(app,enabled,origin);
+app.get('/health',async()=>({ready:true,founderCards:"0076-verified",google:enabled,linkedCommission:'2.90',directCommission:'0.00',replay:'passed'}));
 app.get('/',async(req,res)=>res.type('text/html').send(`<!doctype html>
 <html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
 <title>PASALHO · Founder test</title>
@@ -19,7 +20,7 @@ app.get('/',async(req,res)=>res.type('text/html').send(`<!doctype html>
 <main><small>PASALHO / PRIVATE TEST</small><h1>Founding 1,000</h1>
 <section><strong>Startup checks passed</strong><p>Test sale <b>NPR 290</b></p><p>Hari · 1% <b>NPR 2.90</b></p><p>Direct signup sale <b>NPR 0.00</b></p>Repeat checkout counted once.</section>
 ${enabled?'<p>Use the approved Google account to run one simulated sale through Hari’s referral. Firebase may create a sign-in record.</p><button disabled>Loading Google sign-in…</button><script type=module src="/test.js"></script>':'<p>Google test is closed.</p>'}
-<p id="result" role=status></p><footer>Temporary test records reset on restart. No real membership, payment or payout.</footer></main></html>`));
+<p><a href="/cards">Open test card studio</a></p><p id="result" role=status></p><footer>Temporary test records reset on restart. No real membership, payment or payout.</footer></main></html>`));
 app.get('/test.js',async(req,res)=>{
  if(!enabled)return res.code(404).send();
  return res.type('application/javascript').send(`

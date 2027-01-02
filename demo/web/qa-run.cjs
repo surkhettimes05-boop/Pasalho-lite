@@ -70,6 +70,22 @@ async function main(){
  const {finalizeSale}=require('../../src/modules/pos/pos.service.ts');
  const customer=await createCustomer(owner,{name:'QA '+mode,phone:result.phone,notes:''});
  await enrollLiteMember(owner,{customerId:customer.id,tier:'FOUNDING_1000',creatorCode:null,founderPass:result.pass,phoneVerified:true,verificationMethod:'IN_PERSON',verificationNote:'Synthetic startup check'});
+ if(mode==='direct'){
+   const cards=require('./cards.cjs');
+   await cards.init();
+   const issue=()=>cards.issue('0076','QA direct','+977'+result.phone);
+   await assert.rejects(cards.issue('0001','QA direct','+977'+result.phone));
+   await assert.rejects(cards.issue('0076','Wrong name','+977'+result.phone));
+   const issued=await issue();
+   await assert.rejects(issue());
+   const quote=await cards.quote(issued.token,owner);
+   assert.equal(quote.number,'0076');
+   assert.equal(quote.name,'QA direct');
+   assert.equal(quote.sku,'D0002');
+   assert.equal(await cards.revoke('0076'),true);
+   await assert.rejects(cards.resolve(issued.token));
+   console.log('PASS 0076 founder QR, reserved slot, identity match, duplicate, Lite POS pricing, revocation');
+ }
  const product=await prisma.product.findUniqueOrThrow({where:{sku:'D0002'}});
  const input={customerId:customer.id,idempotencyKey:'staging-sale-check-'+mode,paymentMethod:'CASH',items:[{productId:product.id,quantity:'1'}]};
  const {sale}=await finalizeSale(owner,input);
