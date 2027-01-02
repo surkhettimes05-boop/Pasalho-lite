@@ -195,6 +195,7 @@ export function PosRegister({
 
     try {
       const result = await lookupCustomer(customerPhone);
+      if(customerPhone.startsWith("PH1_"))setCustomerPhone("");
 
       if (result.ok) {
         setSelectedCustomer(result.customer);
@@ -441,10 +442,13 @@ export function PosRegister({
             <>
               <div className="customer-lookup-row">
                 <input
-                  aria-label="Customer phone"
+                  aria-label="Customer phone or founder QR"
+                  type={customerPhone.startsWith("PH1_") ? "password" : "text"}
+                  autoComplete="off"
+                  onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();if(!customerBusy)void handleCustomerLookup();}}}
                   value={customerPhone}
                   onChange={(event) => setCustomerPhone(event.target.value)}
-                  placeholder="Customer phone"
+                  placeholder="Phone or scan founder QR"
                 />
                 <button
                   className="secondary-light-button"
