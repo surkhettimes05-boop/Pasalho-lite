@@ -63,7 +63,9 @@ export default async function FinancePage({
       </select>
     </label>
   );
-  const unresolved = Object.values(r.checks).some(Boolean);
+  const { unlinked, ...ledger } = r.checks;
+  const unresolved = Object.values(ledger).some(Boolean) ||
+    (r.invoiceLinksRequired && unlinked > 0);
   return (
     <div className="page-stack">
       <header className="page-header">
@@ -117,7 +119,8 @@ export default async function FinancePage({
         <p>
           Through {to} · {r.checks.open} unposted ({r.checks.missing} without
           costs) · {r.checks.unmatched} unmatched bank entries ·{" "}
-          {r.checks.changed} changed sources
+          {r.checks.changed} changed sources · {unlinked} missing external invoice or credit note links
+          {r.invoiceLinksRequired ? " (required to close)" : " (advisory)"}
         </p>
         <form action={record}>
           {hidden("post")}

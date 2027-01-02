@@ -1,4 +1,5 @@
 import "server-only";
+import { requiresInvoiceLinks, sameInvoiceLink } from "./invoice-policy";
 import { z } from "zod";
 import { Prisma, Role } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
@@ -80,11 +81,14 @@ type Event = {
   memo: string;
 };
 const openEvents = Prisma.sql`FROM finance_events e LEFT JOIN "BookEntry" b ON b.key=e.key WHERE b.key IS NULL`;
-async function checks(tx: Tx, last: Date) {
+async function checks(tx: Tx, last: Date, end: Date) {
   const [counts] = await tx.$queryRaw<
-    { open: number; missing: number; unmatched: number; changed: number }[]
+    { open: number; missing: number; unmatched: number; changed: number; unlinked: number }[]
   >`
  SELECT count(*)::int AS open,count(*) FILTER(WHERE e.amount IS NULL)::int AS missing,
+ (SELECT count(*)::int FROM finance_documents d
+  LEFT JOIN "InvoiceLink" l ON l.source=d.source
+  WHERE d.occurred<${end} AND (l.source IS NULL OR trim(l.external)='')) unlinked,
  (SELECT count(*)::int FROM "BookEntry" x LEFT JOIN "BankMatch" m ON x.key=m.entry
   WHERE x.day<=${last} AND 'Bank' IN (x.debit,x.credit) AND m.entry IS NULL) unmatched,
  (SELECT count(*)::int FROM "BookEntry" x LEFT JOIN finance_events f ON f.key=x.key
@@ -101,7 +105,7 @@ export async function book(
 ) {
   assertRole(actor.role, [Role.OWNER_ADMIN]);
   const c = command.parse(input);
-  const { first, last } = period(from, to);
+  const { first, last, end } = period(from, to);
   return prisma.$transaction(
     async (tx) => {
       // Serialize ledger writers. Read committed gives waiters a fresh snapshot after taking the lock.
@@ -134,11 +138,19 @@ export async function book(
         >`SELECT amount FROM finance_documents WHERE source=${c.key}`;
         if (!row?.amount.eq(c.amount))
           fail("Check the invoice ID and gross amount.");
+        const external = c.reference.toUpperCase();
+        const prior = await tx.invoiceLink.findFirst({
+          where: { OR: [{ source: c.key }, { external }] },
+        });
+        if (prior) {
+          if (sameInvoiceLink(prior, c.key, external)) return c.key;
+          fail("That document or external reference is already linked. Review Invoices.");
+        }
         await tx.invoiceLink.create({
           data: {
             actor: actor.id,
             source: c.key,
-            external: c.reference.toUpperCase(),
+            external,
           },
         });
         source = c.key;
@@ -158,8 +170,11 @@ export async function book(
           case "close": {
             if (to >= getNepalOperatingDateKey())
               fail("Only past dates can be locked.");
-            const check = await checks(tx, last);
-            if (Object.values(check).some(Boolean))
+            const check = await checks(tx, last, end);
+            const { unlinked, ...ledger } = check;
+            if (requiresInvoiceLinks(process.env.REQUIRE_INVOICE_LINKS) && unlinked)
+              fail(`Link ${unlinked} outstanding invoices or credit notes through ${to} before closing.`);
+            if (Object.values(ledger).some(Boolean))
               fail(
                 "Resolve open events, changed sources and unmatched bank entries first.",
               );
@@ -423,7 +438,8 @@ export async function finance(
         section,
         rows: rows.slice(0, size),
         more: rows.length > size,
-        checks: await checks(tx, last),
+        invoiceLinksRequired: requiresInvoiceLinks(process.env.REQUIRE_INVOICE_LINKS),
+        checks: await checks(tx, last, end),
         locked: (
           await tx.bookClose.findFirst({ orderBy: { until: "desc" } })
         )?.until
