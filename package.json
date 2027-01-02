@@ -30,9 +30,13 @@
     "db:verify-restore": "tsx scripts/verify-restore.ts",
     "release:e2e": "node scripts/test-isolated.mjs --canonical",
     "admin:bootstrap-owner": "tsx scripts/bootstrap-owner.ts",
-    "admin:reset-production-owner": "tsx scripts/reset-production-owner-password.ts"
+    "admin:reset-production-owner": "tsx scripts/reset-production-owner-password.ts",
+    "cloudflare:build": "node scripts/cloudflare-build.mjs",
+    "cloudflare:preview": "npm run cloudflare:build && opennextjs-cloudflare preview",
+    "cloudflare:bundle": "opennextjs-cloudflare build"
   },
   "dependencies": {
+    "@prisma/adapter-neon": "7.10.0",
     "@prisma/adapter-pg": "7.10.0",
     "@prisma/client": "7.10.0",
     "bcryptjs": "3.0.3",
@@ -46,6 +50,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "1.20.9",
     "@playwright/test": "^1.65.1",
     "@types/node": "22.18.0",
     "@types/pg": "8.15.5",
@@ -58,12 +63,13 @@
     "tsx": "4.20.6",
     "typescript": "5.9.3",
     "vite": "7.3.8",
-    "vitest": "5.0.3"
+    "vitest": "5.0.3",
+    "wrangler": "4.146.0"
   },
   "overrides": {
     "deepmerge-ts": "8.0.0",
     "effect": "3.22.1",
-    "mysql2": "3.23.1"
+    "mysql2": "^3.24.7"
   },
   "packageManager": "npm@10.9.2"
 }

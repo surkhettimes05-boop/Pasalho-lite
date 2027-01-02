@@ -1,0 +1,24 @@
+name: Cloudflare card build
+on:
+  pull_request:
+    branches: [integration/permanent-founder-cards]
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgresql://fixture:fixture@127.0.0.1:5432/fixture
+      APP_URL: https://example.invalid
+      AUTH_SECRET: fixture-build-only-no-live-data-or-real-credentials
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --legacy-peer-deps
+      - run: npm run cloudflare:build
+      - run: test -s .open-next/worker.js
+      - run: npx wrangler deploy --dry-run --outdir /tmp/pasalho-dry-run
